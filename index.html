@@ -1,0 +1,1650 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Tomy, Ayudante de Santa</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #cfe3f3; overflow: hidden; touch-action: none; user-select: none; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="juego"></canvas>
+<script>
+"use strict";
+// =====================================================================
+//  Tomy, Ayudante de Santa — ETAPA 1: manejar la silla por el pueblo
+// =====================================================================
+
+// ---------- Ajustes (se calibran tras probar con Tomy) ----------
+const AJUSTES = {
+  velocidad: 160,      // píxeles por segundo (el pueblo mide 1280 de ancho)
+  zonaMuerta: 0.40,    // 0 a 1: cuánto hay que empujar la palanca para que se mueva
+};
+
+const ANCHO = 1280, ALTO = 720;
+const canvas = document.getElementById("juego");
+const ctx = canvas.getContext("2d");
+let escala = 1, offX = 0, offY = 0;
+
+function ajustarPantalla() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(window.innerWidth * dpr);
+  canvas.height = Math.round(window.innerHeight * dpr);
+  escala = Math.min(canvas.width / ANCHO, canvas.height / ALTO);
+  offX = (canvas.width - ANCHO * escala) / 2;
+  offY = (canvas.height - ALTO * escala) / 2;
+}
+window.addEventListener("resize", ajustarPantalla);
+ajustarPantalla();
+
+// ---------- El pueblo ----------
+const COLORES = {
+  rojo: "#e53935", azul: "#1e6fd9", verde: "#2e9e44", amarillo: "#f4b400", morado: "#8e44ad",
+};
+const casas = [
+  { x: 200,  y: 235, color: COLORES.rojo,     figura: "estrella",  muro: "#f3e2c7", techo: "#9c4a2f" },
+  { x: 640,  y: 205, color: COLORES.azul,     figura: "circulo",   muro: "#dfeaf5", techo: "#3d5a80" },
+  { x: 1080, y: 235, color: COLORES.verde,    figura: "triangulo", muro: "#f6e7d8", techo: "#6d4c41" },
+  { x: 200,  y: 470, color: COLORES.amarillo, figura: "corazon",   muro: "#e8f0e0", techo: "#7b5e3b" },
+  { x: 1080, y: 470, color: COLORES.morado,   figura: "luna",      muro: "#f7e6ec", techo: "#5d4037" },
+];
+const taller = { x: 640, y: 705 };
+const arboles = [
+  { x: 420, y: 215 }, { x: 860, y: 215 }, { x: 70, y: 640 }, { x: 1210, y: 640 },
+  { x: 400, y: 620 }, { x: 880, y: 620 }, { x: 60, y: 330 }, { x: 1220, y: 330 },
+];
+
+// Obstáculos para el choque (rectángulos y círculos)
+const bloques = [];
+casas.forEach(c => bloques.push({ x: c.x - 82, y: c.y - 105, w: 164, h: 105 }));
+bloques.push({ x: taller.x - 135, y: taller.y - 115, w: 270, h: 115 });
+const RADIO_SILLA = 26;
+
+function choca(px, py) {
+  if (px < 40 || px > ANCHO - 40 || py < 70 || py > ALTO - 12) return true;
+  for (const b of bloques) {
+    if (px > b.x - RADIO_SILLA && px < b.x + b.w + RADIO_SILLA &&
+        py > b.y - 6 && py < b.y + b.h + 10) return true;
+  }
+  for (const a of arboles) {
+    if (Math.hypot(px - a.x, (py - a.y) * 1.6) < RADIO_SILLA + 16) return true;
+  }
+  return false;
+}
+
+// ---------- Tomy ----------
+const tomy = {
+  x: 640, y: 470, mira: 1, moviendo: false,
+  giroRueda: 0, destello: 0, ultimaHuella: { x: 640, y: 470 },
+  potencia: 0, arranque: 0, emitir: 0,
+};
+const huellas = [];
+const chispas = [];   // partículas de fuego y estrellitas del cohete
+const ESCALA_TOMY = 1.3;
+
+function lanzarChispa(fuerte) {
+  // Posición de la tobera del cohete en el mundo
+  const nx = tomy.x + tomy.mira * ESCALA_TOMY * -58;
+  const ny = tomy.y + ESCALA_TOMY * -48;
+  const estrella = Math.random() < 0.18;
+  const vel = (fuerte ? 220 : 140) + Math.random() * 120;
+  chispas.push({
+    x: nx, y: ny,
+    vx: -tomy.mira * vel + (Math.random() - 0.5) * 60,
+    vy: (Math.random() - 0.5) * (fuerte ? 160 : 90),
+    vida: 0, dura: 0.35 + Math.random() * 0.45,
+    r: estrella ? 5 + Math.random() * 3 : 4 + Math.random() * 6,
+    estrella,
+    color: estrella ? ["#ff5252", "#69f0ae", "#40c4ff", "#ffd740", "#e040fb"][Math.floor(Math.random() * 5)]
+                    : (tiene("dorado") ? ["#fff59d", "#ffd600", "#ffca28", "#ffffff"] : ["#ffd600", "#ff9100", "#ff3d00", "#e53935"])[Math.floor(Math.random() * 4)],
+  });
+}
+
+// ---------- Entrada: joystick, teclado y (más adelante) táctil ----------
+const teclas = {};
+let accionAnterior = false;
+let joystickConectado = false;
+
+window.addEventListener("keydown", e => {
+  teclas[e.key] = true;
+  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key)) e.preventDefault();
+  activarSonido();
+  if (estado === "inicio") empezar(true);
+});
+window.addEventListener("keyup", e => { teclas[e.key] = false; });
+// ---------- Control táctil (tablet): palanca virtual que aparece donde se apoya el dedo ----------
+const RADIO_PALANCA = 70;
+const BOTON_ACCION = { x: 1170, y: 610, r: 62, t: -99 };
+const palanca = { id: null, bx: 0, by: 0, x: 0, y: 0 };
+let toqueAccion = false, modoTactil = false;
+
+function aLogico(e) {
+  const dpr = window.devicePixelRatio || 1;
+  return { x: (e.clientX * dpr - offX) / escala, y: (e.clientY * dpr - offY) / escala };
+}
+canvas.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  activarSonido();
+  if (e.pointerType === "touch") modoTactil = true;
+  if (estado === "inicio") { empezar(true); return; }
+  const p = aLogico(e);
+  // ¿Tocó la burbuja del regalo? → entregar (zona de toque mucho más grande que el dibujo)
+  const b = posBurbuja();
+  if (b && Math.hypot(p.x - b.x, p.y - b.y) < 95) { toqueAccion = true; return; }
+  // ¿Tocó el botón de acción (escáner / entregar)?
+  if (modoTactil && Math.hypot(p.x - BOTON_ACCION.x, p.y - BOTON_ACCION.y) < BOTON_ACCION.r + 30) { toqueAccion = true; BOTON_ACCION.t = performance.now() / 1000; return; }
+  if (palanca.id === null) {
+    palanca.id = e.pointerId;
+    palanca.bx = palanca.x = p.x;
+    palanca.by = palanca.y = p.y;
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  }
+});
+canvas.addEventListener("pointermove", e => {
+  if (e.pointerId !== palanca.id) return;
+  const p = aLogico(e);
+  palanca.x = p.x; palanca.y = p.y;
+  // Si el dedo se aleja mucho, la base lo sigue (perdona que el dedo se deslice)
+  const dx = p.x - palanca.bx, dy = p.y - palanca.by, d = Math.hypot(dx, dy);
+  if (d > RADIO_PALANCA * 1.4) {
+    const k = (d - RADIO_PALANCA * 1.4) / d;
+    palanca.bx += dx * k; palanca.by += dy * k;
+  }
+});
+const soltarPalanca = e => { if (e.pointerId === palanca.id) palanca.id = null; };
+canvas.addEventListener("pointerup", soltarPalanca);
+canvas.addEventListener("pointercancel", soltarPalanca);
+window.addEventListener("contextmenu", e => e.preventDefault());
+window.addEventListener("gamepadconnected", () => { joystickConectado = true; });
+window.addEventListener("gamepaddisconnected", () => {
+  joystickConectado = [...(navigator.getGamepads ? navigator.getGamepads() : [])].some(g => g);
+});
+
+// Decodifica el "hat" de joysticks en modo D-pad que no usan el mapeo estándar
+function leerHat(v) {
+  if (v < -1.05 || v > 1.05) return null;             // posición neutra (~3.28)
+  const i = Math.round((v + 1) / (2 / 7)) % 8;
+  const dirs = [[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]];
+  return dirs[i];
+}
+
+function leerEntrada() {
+  let x = 0, y = 0, accion = false;
+  // Teclado (para probar sin joystick)
+  if (teclas.ArrowLeft) x -= 1;
+  if (teclas.ArrowRight) x += 1;
+  if (teclas.ArrowUp) y -= 1;
+  if (teclas.ArrowDown) y += 1;
+  if (teclas[" "] || teclas.Enter) accion = true;
+
+  // Joystick (PXN 0082 en X-input = control estándar)
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const gp of pads) {
+    if (!gp) continue;
+    joystickConectado = true;
+    const ax = gp.axes[0] || 0, ay = gp.axes[1] || 0;
+    if (Math.hypot(ax, ay) > AJUSTES.zonaMuerta) { x += ax; y += ay; }
+    const b = i => gp.buttons[i] && gp.buttons[i].pressed;
+    if (b(12)) y -= 1;
+    if (b(13)) y += 1;
+    if (b(14)) x -= 1;
+    if (b(15)) x += 1;
+    if (gp.mapping !== "standard" && gp.axes.length > 9) {
+      const h = leerHat(gp.axes[9]);
+      if (h) { x += h[0]; y += h[1]; }
+    }
+    // Cualquier botón que no sea dirección sirve como "acción"
+    gp.buttons.forEach((bt, i) => { if (bt.pressed && (i < 12 || i > 15)) accion = true; });
+  }
+  // Palanca virtual (tablet)
+  if (palanca.id !== null) {
+    const dx = palanca.x - palanca.bx, dy = palanca.y - palanca.by, d = Math.hypot(dx, dy);
+    if (d > RADIO_PALANCA * 0.25) { x += dx / d; y += dy / d; }
+  }
+  const m = Math.hypot(x, y);
+  if (m > 0.01) { x /= m; y /= m; }   // misma velocidad en todas las direcciones
+  const pulso = (accion && !accionAnterior) || toqueAccion;
+  toqueAccion = false;
+  accionAnterior = accion;
+  return { x, y, pulso };
+}
+
+// ---------- Sonido ----------
+let audio = null;
+function activarSonido() {
+  if (!audio) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+  if (audio && audio.state === "suspended") audio.resume();
+}
+function campanita() {
+  activarSonido();
+  if (!audio || audio.state !== "running") return;
+  const t = audio.currentTime;
+  [880, 1175, 1568].forEach((f, i) => {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = "sine"; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t + i * 0.09);
+    g.gain.exponentialRampToValueAtTime(0.25, t + i * 0.09 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.09 + 0.6);
+    o.connect(g); g.connect(audio.destination);
+    o.start(t + i * 0.09); o.stop(t + i * 0.09 + 0.7);
+  });
+}
+
+// ---------- Estados ----------
+let estado = "inicio";
+let inicioDesde = 0, saludoInicio = -99;
+function empezar(desdeTeclaOToque) {
+  estado = "jugando";
+  if (desdeTeclaOToque && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+    document.documentElement.requestFullscreen().catch(() => {});
+  }
+  campanita();
+  tomy.x = 640; tomy.y = 470; tomy.empuje = null;
+  nuevaRonda();   // empieza en la ronda guardada
+  decir(juego.ronda === 1
+    ? "¡Hola Tomy! Santa necesita tu ayuda. Cuidado con las bolas de nieve y el hielo. Ve al taller de Santa a buscar un regalo."
+    : `¡Hola Tomy! Seguimos en la ronda ${juego.ronda === 2 ? "dos" : "tres"}. Ve al taller de Santa a buscar un regalo.`);
+}
+
+// ---------- Voz ----------
+let vozES = null, ultimaFrase = "";
+function elegirVoz() {
+  if (!("speechSynthesis" in window)) return;
+  const vs = speechSynthesis.getVoices();
+  vozES = vs.find(v => /^es[-_](CL|419|MX|US|AR|CO)/i.test(v.lang)) || vs.find(v => /^es/i.test(v.lang)) || null;
+}
+if ("speechSynthesis" in window) { speechSynthesis.onvoiceschanged = elegirVoz; elegirVoz(); }
+function decir(texto) {
+  ultimaFrase = texto;
+  if (!("speechSynthesis" in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(texto);
+  u.lang = vozES ? vozES.lang : "es-ES";
+  if (vozES) u.voice = vozES;
+  u.rate = 0.92; u.pitch = 1.1;
+  speechSynthesis.speak(u);
+}
+
+// ---------- Sonidos de juego ----------
+function notas(lista, tipo = "triangle", vol = 0.22) {
+  activarSonido();
+  if (!audio || audio.state !== "running") return;
+  const t0 = audio.currentTime;
+  lista.forEach(([f, ini, dur]) => {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = tipo; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t0 + ini);
+    g.gain.exponentialRampToValueAtTime(vol, t0 + ini + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + ini + dur);
+    o.connect(g); g.connect(audio.destination);
+    o.start(t0 + ini); o.stop(t0 + ini + dur + 0.05);
+  });
+}
+const sonidoRecoger = () => notas([[523, 0, 0.15], [659, 0.1, 0.15], [784, 0.2, 0.3]]);
+const sonidoBien = () => notas([[784, 0, 0.2], [988, 0.15, 0.2], [1175, 0.3, 0.2], [1568, 0.45, 0.5]], "square", 0.1);
+const sonidoSuave = () => notas([[392, 0, 0.25], [330, 0.2, 0.35]], "sine", 0.2);
+const sonidoFiesta = () => notas([
+  [523, 0, 0.2], [523, 0.2, 0.2], [523, 0.4, 0.4], [523, 0.9, 0.2], [523, 1.1, 0.2], [523, 1.3, 0.4],
+  [523, 1.8, 0.2], [659, 2.0, 0.2], [392, 2.2, 0.3], [440, 2.5, 0.15], [523, 2.7, 0.8],
+], "square", 0.08);
+
+// ---------- Música de fondo: "Jingle Bells" (dominio público), suave y en bucle ----------
+const N = { C3: 130.81, D3: 146.83, F3: 174.61, G3: 196.0, C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46, G5: 783.99 };
+const MELODIA = [
+  ["E5",1],["E5",1],["E5",2], ["E5",1],["E5",1],["E5",2], ["E5",1],["G5",1],["C5",1.5],["D5",0.5], ["E5",4],
+  ["F5",1],["F5",1],["F5",1.5],["F5",0.5], ["F5",1],["E5",1],["E5",1],["E5",0.5],["E5",0.5], ["E5",1],["D5",1],["D5",1],["E5",1], ["D5",2],["G5",2],
+  ["E5",1],["E5",1],["E5",2], ["E5",1],["E5",1],["E5",2], ["E5",1],["G5",1],["C5",1.5],["D5",0.5], ["E5",4],
+  ["F5",1],["F5",1],["F5",1.5],["F5",0.5], ["F5",1],["E5",1],["E5",1],["E5",0.5],["E5",0.5], ["G5",1],["G5",1],["F5",1],["D5",1], ["C5",4],
+  [null,4],   // pausa antes de repetir
+];
+const BAJOS = ["C3","C3","C3","C3","F3","C3","D3","G3","C3","C3","C3","C3","F3","C3","G3","C3",null];
+const musica = { maestro: null, siguiente: 0, i: 0, compas: 0, volumen: 0.05 };
+const SEG_POR_PULSO = 0.6;   // tempo tranquilo
+function tocarNota(f, ini, dur, tipo, vol) {
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.type = tipo; o.frequency.value = f;
+  g.gain.setValueAtTime(0.0001, ini);
+  g.gain.exponentialRampToValueAtTime(vol, ini + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001, ini + dur * 0.95);
+  o.connect(g); g.connect(musica.maestro);
+  o.start(ini); o.stop(ini + dur);
+}
+function programarMusica() {
+  if (!audio || audio.state !== "running") return;
+  if (!musica.maestro) {
+    musica.maestro = audio.createGain();
+    musica.maestro.connect(audio.destination);
+    musica.siguiente = audio.currentTime + 0.2;
+  }
+  // El volumen sube en el gran final
+  const objetivo = estado === "final" ? 0.14 : musica.volumen;
+  musica.maestro.gain.setTargetAtTime(objetivo, audio.currentTime, 0.5);
+  if (musica.siguiente < audio.currentTime) musica.siguiente = audio.currentTime + 0.05;
+  while (musica.siguiente < audio.currentTime + 0.4) {
+    const [nota, pulsos] = MELODIA[musica.i];
+    const dur = pulsos * SEG_POR_PULSO;
+    // Bajo: al inicio de cada compás de 4 pulsos
+    if (Math.abs(musica.compas % 4) < 0.001) {
+      const b = BAJOS[Math.floor(musica.compas / 4) % BAJOS.length];
+      if (b) { tocarNota(N[b], musica.siguiente, SEG_POR_PULSO * 1.8, "sine", 0.9); tocarNota(N[b], musica.siguiente + SEG_POR_PULSO * 2, SEG_POR_PULSO * 1.8, "sine", 0.7); }
+    }
+    if (nota) tocarNota(N[nota], musica.siguiente, dur, "triangle", 1);
+    musica.siguiente += dur;
+    musica.compas += pulsos;
+    musica.i++;
+    if (musica.i >= MELODIA.length) { musica.i = 0; musica.compas = 0; }
+  }
+}
+
+// ---------- Regalos y rondas ----------
+const NOMBRES = [
+  { color: "rojo",     puerta: "la puerta roja",     figura: "la estrella" },
+  { color: "azul",     puerta: "la puerta azul",     figura: "el círculo" },
+  { color: "verde",    puerta: "la puerta verde",    figura: "el triángulo" },
+  { color: "amarillo", puerta: "la puerta amarilla", figura: "el corazón" },
+  { color: "morado",   puerta: "la puerta morada",   figura: "la luna" },
+];
+const PUNTO_TALLER = { x: taller.x, y: taller.y - 125 };
+const juego = {
+  orden: [], entregadas: new Set(), llevando: null, estrellas: 0,
+  puerta: -1, avisoPuerta: { i: -1, t: -99 }, ninos: [], fiesta: 0,
+  quietoDesde: 0, fuegos: [],
+  ronda: 1, vidas: 3, invulnerableHasta: 0, reintento: 0, golpe: 0,
+  bolas: [], charcos: [], resbalon: null, escaner: -99, objetivoEscaner: null, mejoraNueva: -99,
+};
+
+// ---------- Obstáculos por ronda (lentos y predecibles: el reto es planificar el camino) ----------
+// Bola: rueda de ida y vuelta entre a y b. Charco de hielo: quieto.
+const RONDAS = [
+  null,
+  { // Ronda 1: día
+    bolas: [{ a: [330, 330], b: [950, 330], v: 55 }],
+    charcos: [[410, 525], [880, 300]],
+  },
+  { // Ronda 2: tarde
+    bolas: [{ a: [330, 330], b: [950, 330], v: 70 }, { a: [260, 555], b: [540, 555], v: 60 }],
+    charcos: [[410, 525], [880, 300], [770, 520], [300, 335]],
+  },
+  { // Ronda 3: noche
+    bolas: [{ a: [330, 330], b: [950, 330], v: 75 }, { a: [260, 555], b: [540, 555], v: 65 },
+            { a: [775, 380], b: [775, 575], v: 55 }],
+    charcos: [[410, 525], [880, 300], [300, 335], [560, 300], [1000, 600], [900, 520]],
+  },
+];
+const RADIO_BOLA = 22;
+
+function prepararObstaculos() {
+  const r = RONDAS[juego.ronda];
+  juego.bolas = r.bolas.map((b, i) => ({ ...b, p: i * 0.37 % 1, dir: 1, giro: 0, x: b.a[0], y: b.a[1] }));
+  juego.charcos = r.charcos.map(([x, y]) => ({ x, y, rx: 52, ry: 24, visto: -99 }));
+}
+
+function barajar(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function nuevaRonda() {
+  juego.orden = barajar([0, 1, 2, 3, 4]);
+  juego.entregadas.clear();
+  juego.llevando = null; juego.ninos = []; juego.fiesta = 0; juego.reintento = 0; juego.resbalon = null;
+  juego.vidas = 3;
+  const ahora = performance.now() / 1000;
+  juego.quietoDesde = ahora;
+  juego.invulnerableHasta = ahora + 2.5;
+  prepararObstaculos();
+}
+
+// ---------- Escáner navideño: ilumina la puerta correcta (o el taller) y marca el hielo cercano ----------
+const sonidoEscaner = () => notas([[1200, 0, 0.08], [1500, 0.12, 0.08], [1800, 0.24, 0.12]], "sine", 0.15);
+function escanear(t) {
+  if (t - juego.escaner < 1) return;
+  juego.escaner = t;
+  sonidoEscaner();
+  for (const c of juego.charcos) if (Math.hypot(c.x - tomy.x, c.y - tomy.y) < 420) c.visto = t;
+  if (juego.llevando !== null) {
+    const c = casas[juego.llevando];
+    juego.objetivoEscaner = { x: c.x, y: c.y - 40 };
+    juego.avisoPuerta = { i: juego.llevando, t };
+    decir(instruccion(juego.llevando));
+  } else {
+    juego.objetivoEscaner = { x: taller.x, y: taller.y - 60 };
+    decir("Ve al taller de Santa a buscar un regalo.");
+  }
+}
+
+// ---------- Mejoras de la silla (se ganan con estrellas y nunca se pierden) ----------
+const MEJORAS = [
+  { estrellas: 1,  clave: "gorro",  nombre: "un gorro de Santa" },
+  { estrellas: 5,  clave: "luces",  nombre: "luces de colores para tu silla" },
+  { estrellas: 10, clave: "trineo", nombre: "un trineo con un reno de juguete" },
+  { estrellas: 15, clave: "dorado", nombre: "el fuego dorado para tu cohete" },
+];
+const tiene = clave => juego.estrellas >= MEJORAS.find(m => m.clave === clave).estrellas;
+
+// ---------- Guardado automático ----------
+const CLAVE_GUARDADO = "tomyAyudanteDeSanta";
+function guardar() {
+  try { localStorage.setItem(CLAVE_GUARDADO, JSON.stringify({ estrellas: juego.estrellas, ronda: juego.ronda })); } catch (e) {}
+}
+function cargar() {
+  try {
+    const d = JSON.parse(localStorage.getItem(CLAVE_GUARDADO) || "null");
+    if (d) { juego.estrellas = d.estrellas || 0; juego.ronda = Math.min(3, Math.max(1, d.ronda || 1)); }
+  } catch (e) {}
+}
+cargar();
+
+const sonidoGolpe = () => notas([[300, 0, 0.12], [200, 0.08, 0.3]], "square", 0.1);
+
+function recibirGolpe(ox, oy, t) {
+  juego.vidas--;
+  juego.golpe = t;
+  juego.invulnerableHasta = t + 2.5;
+  // La silla patina un poquito, alejándose del obstáculo
+  const dx = tomy.x - ox, dy = tomy.y - oy, d = Math.hypot(dx, dy) || 1;
+  tomy.empuje = { vx: dx / d * 260, vy: dy / d * 260, giro: 1 };
+  sonidoGolpe();
+  if (juego.vidas <= 0) {
+    juego.reintento = t;
+    juego.llevando = null;
+    decir("¡Uy! Se acabaron los corazones. ¡Inténtalo otra vez!");
+  } else if (juego.vidas === 1) {
+    decir("¡Cuidado! Te queda un corazón.");
+  }
+}
+
+function actualizarObstaculos(dt, t) {
+  for (const b of juego.bolas) {
+    const largo = Math.hypot(b.b[0] - b.a[0], b.b[1] - b.a[1]);
+    b.p += b.dir * b.v * dt / largo;
+    if (b.p > 1) { b.p = 1; b.dir = -1; }
+    if (b.p < 0) { b.p = 0; b.dir = 1; }
+    const nx = b.a[0] + (b.b[0] - b.a[0]) * b.p, ny = b.a[1] + (b.b[1] - b.a[1]) * b.p;
+    b.giro += Math.hypot(nx - b.x, ny - b.y) / RADIO_BOLA * (nx >= b.x ? 1 : -1);
+    b.x = nx; b.y = ny;
+  }
+  if (juego.reintento || t < juego.invulnerableHasta) return;
+  // Choque con bolas (círculo a la altura de las ruedas, con margen generoso)
+  for (const b of juego.bolas) {
+    if (Math.hypot(tomy.x - b.x, (tomy.y - b.y) * 1.3) < RADIO_BOLA + 20) { recibirGolpe(b.x, b.y, t); return; }
+  }
+  // Hielo (solo si las ruedas entran bien en el charco): se resbala de vuelta al taller, SIN perder corazón
+  for (const c of juego.charcos) {
+    const kx = (tomy.x - c.x) / (c.rx - 10), ky = (tomy.y - c.y) / (c.ry - 5);
+    if (kx * kx + ky * ky < 1) { resbalarAlTaller(t); return; }
+  }
+}
+
+const DESTINO_RESBALON = { x: 640, y: 575 };   // frente al Taller de Santa
+const DURACION_RESBALON = 1.8;
+function sonidoResbalon() {
+  activarSonido();
+  if (!audio || audio.state !== "running") return;
+  const t0 = audio.currentTime, o = audio.createOscillator(), g = audio.createGain();
+  o.type = "sine";
+  o.frequency.setValueAtTime(950, t0); o.frequency.exponentialRampToValueAtTime(260, t0 + 1.4);
+  g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.18, t0 + 0.05);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.5);
+  o.connect(g); g.connect(audio.destination); o.start(t0); o.stop(t0 + 1.6);
+}
+function resbalarAlTaller(t) {
+  juego.resbalon = { t, x0: tomy.x, y0: tomy.y };
+  juego.invulnerableHasta = t + DURACION_RESBALON + 2;
+  tomy.empuje = null;
+  sonidoResbalon();
+  decir("¡Uy, hielo! Te resbalaste hasta el taller de Santa.");
+}
+// Avanza la animación del resbalón; devuelve true mientras dura (Tomy no se puede mover)
+function actualizarResbalon(dt, t) {
+  const r = juego.resbalon;
+  if (!r) return false;
+  const k = Math.min(1, (t - r.t) / DURACION_RESBALON);
+  const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;   // suave al empezar y al llegar
+  tomy.x = r.x0 + (DESTINO_RESBALON.x - r.x0) * e;
+  tomy.y = r.y0 + (DESTINO_RESBALON.y - r.y0) * e;
+  if (Math.abs(DESTINO_RESBALON.x - r.x0) > 5) tomy.mira = DESTINO_RESBALON.x > r.x0 ? 1 : -1;
+  // Brillitos de hielo
+  if (Math.random() < dt * 40) {
+    chispas.push({ x: tomy.x + (Math.random() - 0.5) * 50, y: tomy.y - Math.random() * 20,
+      vx: (Math.random() - 0.5) * 80, vy: -40 - Math.random() * 60, vida: 0, dura: 0.6, r: 5, estrella: true,
+      color: ["#b3e5fc", "#e1f5fe", "#81d4fa"][Math.floor(Math.random() * 3)] });
+  }
+  if (k >= 1) { juego.resbalon = null; juego.quietoDesde = t; }
+  return true;
+}
+function instruccion(i) {
+  const n = NOMBRES[i];
+  return `¡Lleva el regalo ${n.color} a la casa de ${n.puerta} con ${n.figura}!`;
+}
+function puertaCercana() {
+  for (let i = 0; i < casas.length; i++) {
+    const c = casas[i];
+    if (Math.abs(tomy.x - c.x) < 75 && tomy.y > c.y - 5 && tomy.y < c.y + 75) return i;
+  }
+  return -1;
+}
+function entregar(p, t) {
+  if (p === juego.llevando) {
+    juego.entregadas.add(p);
+    juego.llevando = null;
+    juego.estrellas++;
+    guardar();
+    const mejora = MEJORAS.find(m => m.estrellas === juego.estrellas);
+    if (mejora) {
+      juego.mejoraNueva = t;
+      // Se anuncia después del "¡Muy bien!"
+      setTimeout(() => { decir(`¡Sorpresa! Ganaste ${mejora.nombre}.`); notas([[1047, 0, 0.15], [1319, 0.12, 0.15], [1568, 0.24, 0.15], [2093, 0.36, 0.4]], "triangle", 0.18); tomy.destello = 1; }, 3800);
+    }
+    juego.ninos.push({ casa: p, t });
+    for (let k = 0; k < 30; k++) {
+      const a = Math.random() * Math.PI * 2, v = 80 + Math.random() * 160;
+      chispas.push({ x: casas[p].x, y: casas[p].y - 50, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60,
+        vida: 0, dura: 0.8 + Math.random() * 0.6, r: 6 + Math.random() * 4, estrella: true,
+        color: ["#ff5252", "#69f0ae", "#40c4ff", "#ffd740", "#e040fb"][k % 5] });
+    }
+    sonidoBien();
+    if (juego.entregadas.size === casas.length) {
+      juego.fiesta = t;
+      setTimeout(sonidoFiesta, 700);
+      decir(juego.ronda < 3
+        ? "¡Lo lograste, Tomy! Entregaste todos los regalos. ¡Santa está muy feliz!"
+        : "¡Increíble, Tomy! Terminaste las tres rondas. ¡Eres el mejor ayudante de Santa!");
+    } else {
+      decir("¡Muy bien, Tomy! Regalo entregado. Vuelve al taller por otro regalo.");
+    }
+  } else {
+    sonidoSuave();
+    juego.avisoPuerta = { i: juego.llevando, t };
+    const n = NOMBRES[juego.llevando];
+    decir(`Esa no es. Busca ${n.puerta} con ${n.figura}.`);
+  }
+}
+
+function actualizarJuego(ent, dt, t) {
+  // Fiesta de fin de ronda: fuegos artificiales y luego otra ronda
+  if (juego.fiesta) {
+    if (Math.random() < dt * 3) {
+      const fx = 150 + Math.random() * 980, fy = 80 + Math.random() * 250;
+      const col = ["#ff5252", "#69f0ae", "#40c4ff", "#ffd740", "#e040fb"][Math.floor(Math.random() * 5)];
+      for (let k = 0; k < 40; k++) {
+        const a = k / 40 * Math.PI * 2, v = 120 + Math.random() * 60;
+        juego.fuegos.push({ x: fx, y: fy, vx: Math.cos(a) * v, vy: Math.sin(a) * v, vida: 0, dura: 1.3, color: col });
+      }
+      notas([[200 + Math.random() * 200, 0, 0.3]], "sawtooth", 0.03);
+    }
+    if (t - juego.fiesta > 9) {
+      if (juego.ronda < 3) {
+        juego.ronda++;
+        guardar();
+        nuevaRonda();
+        decir(juego.ronda === 2
+          ? "¡Ronda dos! Ahora hay más bolas de nieve y más hielo. ¡Tú puedes! Ve al taller."
+          : "¡Ronda tres, de noche! Las luces de tu silla te ayudan a ver. Ve al taller.");
+      } else {
+        // Terminó las 3 rondas: ¡gran final con Santa!
+        juego.ronda = 1;
+        guardar();
+        juego.fiesta = 0;
+        empezarFinal(t);
+      }
+    }
+  }
+  for (let i = juego.fuegos.length - 1; i >= 0; i--) {
+    const f = juego.fuegos[i];
+    f.vida += dt; f.x += f.vx * dt; f.y += f.vy * dt; f.vy += 60 * dt; f.vx *= 1 - dt;
+    if (f.vida > f.dura) juego.fuegos.splice(i, 1);
+  }
+  if (juego.fiesta) { if (ent.pulso) { tomy.destello = 1; campanita(); } return; }
+
+  actualizarObstaculos(dt, t);
+  // Sin corazones: pausa corta y la ronda empieza de nuevo (estrellas y mejoras se conservan)
+  if (juego.reintento) {
+    if (t - juego.reintento > 3.5) {
+      tomy.x = 640; tomy.y = 470;
+      nuevaRonda();
+      decir("¡Vamos de nuevo! Ve al taller de Santa a buscar un regalo.");
+    }
+    return;
+  }
+
+  // Recoger regalo en el taller (automático al llegar)
+  const cercaTaller = Math.hypot(tomy.x - PUNTO_TALLER.x, tomy.y - PUNTO_TALLER.y) < 90;
+  if (juego.llevando === null && cercaTaller) {
+    juego.llevando = juego.orden.find(i => !juego.entregadas.has(i));
+    sonidoRecoger();
+    decir(instruccion(juego.llevando));
+    juego.quietoDesde = t;
+  }
+  juego.puerta = puertaCercana();
+
+  if (ent.pulso) {
+    if (juego.llevando !== null && juego.puerta >= 0) entregar(juego.puerta, t);
+    else escanear(t);   // lejos de una puerta (o sin regalo): el botón usa el escáner
+  }
+
+  // Ayuda si se queda quieto un rato (no es un reloj: no pasa nada malo)
+  if (tomy.moviendo || ent.pulso) juego.quietoDesde = t;
+  if (t - juego.quietoDesde > 15) {
+    juego.quietoDesde = t;
+    if (juego.llevando !== null) decir(instruccion(juego.llevando) + " Si quieres, aprieta el botón para usar tu escáner.");
+    else decir("Ve al taller de Santa a buscar un regalo. Si quieres, aprieta el botón para usar tu escáner.");
+  }
+}
+
+// ---------- Gran final con Santa ----------
+const finalJuego = { t: 0 };
+function empezarFinal(t) {
+  estado = "final";
+  finalJuego.t = t;
+  juego.llevando = null;
+  tomy.x = 790; tomy.y = 560; tomy.mira = -1; tomy.empuje = null; tomy.moviendo = false;
+  decir("¡Jo, jo, jo! ¡Gracias, Tomy! Repartiste todos los regalos. ¡Eres el mejor ayudante de Santa! ¡Feliz Navidad!");
+}
+function lanzarFuego() {
+  const fx = 150 + Math.random() * 980, fy = 70 + Math.random() * 230;
+  const col = ["#ff5252", "#69f0ae", "#40c4ff", "#ffd740", "#e040fb"][Math.floor(Math.random() * 5)];
+  for (let k = 0; k < 40; k++) {
+    const a = k / 40 * Math.PI * 2, v = 120 + Math.random() * 60;
+    juego.fuegos.push({ x: fx, y: fy, vx: Math.cos(a) * v, vy: Math.sin(a) * v, vida: 0, dura: 1.3, color: col });
+  }
+  notas([[200 + Math.random() * 200, 0, 0.3]], "sawtooth", 0.03);
+}
+function actualizarFinal(ent, dt, t) {
+  const edad = t - finalJuego.t;
+  if (Math.random() < dt * 4) lanzarFuego();
+  for (let i = juego.fuegos.length - 1; i >= 0; i--) {
+    const f = juego.fuegos[i];
+    f.vida += dt; f.x += f.vx * dt; f.y += f.vy * dt; f.vy += 60 * dt; f.vx *= 1 - dt;
+    if (f.vida > f.dura) juego.fuegos.splice(i, 1);
+  }
+  tomy.potencia = Math.max(0, tomy.potencia - dt * 4);
+  tomy.destello = Math.max(0, tomy.destello - dt * 1.2);
+  if (Math.floor(edad * 0.5) !== Math.floor((edad - dt) * 0.5)) tomy.destello = 1;   // estrellitas cada 2 s
+  for (let i = chispas.length - 1; i >= 0; i--) { const c = chispas[i]; c.vida += dt; c.x += c.vx * dt; c.y += c.vy * dt; if (c.vida > c.dura) chispas.splice(i, 1); }
+  // Después de 18 s vuelve solo al inicio (o antes, si aprieta un botón pasados 8 s)
+  if (edad > 18 || (edad > 8 && ent.pulso)) { estado = "inicio"; juego.fuegos = []; inicioDesde = t; }
+}
+
+// ---------- Nieve ----------
+const copos = Array.from({ length: 90 }, () => ({
+  x: Math.random() * ANCHO, y: Math.random() * ALTO,
+  r: 1.5 + Math.random() * 3, v: 18 + Math.random() * 30, f: Math.random() * 6,
+}));
+
+// ---------- Actualizar ----------
+function actualizar(dt, t) {
+  const ent = leerEntrada();
+  if (estado === "inicio") {
+    // Saludo por voz cada cierto rato (suena si el navegador lo permite: ver acceso directo)
+    if (t - inicioDesde > 2 && t - saludoInicio > 14) {
+      saludoInicio = t;
+      decir("¡Hola Tomy! Aprieta un botón para jugar.");
+    }
+    if (ent.pulso) empezar(false);
+    return;
+  }
+  if (estado === "final") { actualizarFinal(ent, dt, t); return; }
+  if (juego.reintento) { ent.x = 0; ent.y = 0; }
+  if (actualizarResbalon(dt, t)) { ent.x = 0; ent.y = 0; ent.pulso = false; }
+  // Patinazo después de un golpe
+  if (tomy.empuje) {
+    const e = tomy.empuje;
+    const nx = tomy.x + e.vx * dt, ny = tomy.y + e.vy * dt;
+    if (!choca(nx, tomy.y)) tomy.x = nx;
+    if (!choca(tomy.x, ny)) tomy.y = ny;
+    e.vx *= 1 - dt * 5; e.vy *= 1 - dt * 5; e.giro -= dt * 1.6;
+    if (e.giro <= 0) tomy.empuje = null;
+  }
+  const estabaQuieto = !tomy.moviendo;
+  tomy.moviendo = ent.x !== 0 || ent.y !== 0;
+  // Fuego del cohete: se enciende rápido, se apaga suave; gran llamarada al arrancar
+  tomy.potencia += ((tomy.moviendo ? 1 : 0) - tomy.potencia) * Math.min(1, dt * (tomy.moviendo ? 10 : 4));
+  tomy.arranque = Math.max(0, tomy.arranque - dt * 2.2);
+  if (tomy.moviendo && estabaQuieto) {
+    tomy.arranque = 1;
+    for (let i = 0; i < 28; i++) lanzarChispa(true);
+  }
+  if (tomy.moviendo) {
+    tomy.emitir += dt * 70;
+    while (tomy.emitir >= 1) { lanzarChispa(false); tomy.emitir -= 1; }
+  }
+  for (let i = chispas.length - 1; i >= 0; i--) {
+    const c = chispas[i];
+    c.vida += dt;
+    c.x += c.vx * dt; c.y += c.vy * dt;
+    c.vx *= 1 - dt * 2.5; c.vy = c.vy * (1 - dt * 2.5) - (c.estrella ? 0 : 30 * dt);
+    if (c.vida > c.dura) chispas.splice(i, 1);
+  }
+  if (tomy.moviendo) {
+    const paso = AJUSTES.velocidad * dt;
+    const nx = tomy.x + ent.x * paso, ny = tomy.y + ent.y * paso;
+    if (!choca(nx, tomy.y)) tomy.x = nx;
+    if (!choca(tomy.x, ny)) tomy.y = ny;
+    if (Math.abs(ent.x) > 0.2) tomy.mira = ent.x > 0 ? 1 : -1;
+    tomy.giroRueda += paso / 26 * tomy.mira;
+    if (Math.hypot(tomy.x - tomy.ultimaHuella.x, tomy.y - tomy.ultimaHuella.y) > 14) {
+      huellas.push({ x: tomy.x, y: tomy.y, t });
+      tomy.ultimaHuella = { x: tomy.x, y: tomy.y };
+    }
+  }
+  actualizarJuego(ent, dt, t);
+  tomy.destello = Math.max(0, tomy.destello - dt * 1.2);
+  while (huellas.length && t - huellas[0].t > 5) huellas.shift();
+}
+
+// ---------- Dibujo: utilidades ----------
+function rectRedondo(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+function figura(tipo, x, y, s, color) {
+  ctx.save(); ctx.translate(x, y); ctx.fillStyle = color; ctx.beginPath();
+  if (tipo === "estrella") {
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 ? s * 0.45 : s, a = -Math.PI / 2 + i * Math.PI / 5;
+      ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+  } else if (tipo === "circulo") {
+    ctx.arc(0, 0, s * 0.85, 0, Math.PI * 2);
+  } else if (tipo === "triangulo") {
+    ctx.moveTo(0, -s); ctx.lineTo(s * 0.95, s * 0.7); ctx.lineTo(-s * 0.95, s * 0.7);
+  } else if (tipo === "corazon") {
+    ctx.moveTo(0, s * 0.85);
+    ctx.bezierCurveTo(-s * 1.3, -s * 0.1, -s * 0.6, -s * 1.05, 0, -s * 0.4);
+    ctx.bezierCurveTo(s * 0.6, -s * 1.05, s * 1.3, -s * 0.1, 0, s * 0.85);
+  } else if (tipo === "luna") {
+    // Media luna: arco exterior + arco interior en sentido contrario
+    ctx.arc(0, 0, s * 0.9, Math.PI * 0.28, Math.PI * 1.72, false);
+    ctx.arc(s * 0.38, 0, s * 0.62, Math.PI * 1.55, Math.PI * 0.45, true);
+  }
+  ctx.closePath(); ctx.fill(); ctx.restore();
+}
+
+// ---------- Dibujo: escenario ----------
+function dibujarSuelo() {
+  const g = ctx.createLinearGradient(0, 0, 0, ALTO);
+  g.addColorStop(0, "#f4f8fc"); g.addColorStop(1, "#e6eff8");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, ANCHO, ALTO);
+  // Caminos
+  ctx.strokeStyle = "#d3e0ee"; ctx.lineWidth = 54; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  const centro = { x: 640, y: 420 };
+  ctx.beginPath(); ctx.moveTo(taller.x, taller.y - 100); ctx.lineTo(centro.x, centro.y); ctx.stroke();
+  casas.forEach(c => {
+    ctx.beginPath(); ctx.moveTo(centro.x, centro.y);
+    ctx.quadraticCurveTo((centro.x + c.x) / 2, c.y + 70, c.x, c.y + 8); ctx.stroke();
+  });
+  ctx.fillStyle = "#d3e0ee"; ctx.beginPath(); ctx.ellipse(centro.x, centro.y, 90, 55, 0, 0, Math.PI * 2); ctx.fill();
+  // Montoncitos de nieve
+  ctx.fillStyle = "#ffffff";
+  [[330, 120], [950, 110], [520, 560], [760, 560], [140, 560], [1140, 560], [330, 360], [950, 360]].forEach(([x, y]) => {
+    ctx.beginPath(); ctx.ellipse(x, y, 30, 10, 0, 0, Math.PI * 2); ctx.fill();
+  });
+}
+
+function dibujarHuellas(t) {
+  for (const h of huellas) {
+    const a = Math.max(0, 1 - (t - h.t) / 5) * 0.35;
+    ctx.fillStyle = `rgba(140,165,195,${a})`;
+    ctx.beginPath(); ctx.ellipse(h.x - 14, h.y - 2, 4, 2.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(h.x + 14, h.y - 2, 4, 2.5, 0, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function dibujarCasa(c, t, i) {
+  const x = c.x, y = c.y;
+  ctx.fillStyle = "rgba(90,120,160,0.18)";
+  ctx.beginPath(); ctx.ellipse(x, y, 95, 14, 0, 0, Math.PI * 2); ctx.fill();
+  // Muro
+  ctx.fillStyle = c.muro; ctx.strokeStyle = "#5a4636"; ctx.lineWidth = 3;
+  ctx.fillRect(x - 80, y - 110, 160, 110); ctx.strokeRect(x - 80, y - 110, 160, 110);
+  // Chimenea
+  ctx.fillStyle = "#8d6e63"; ctx.fillRect(x + 35, y - 175, 22, 45); ctx.strokeRect(x + 35, y - 175, 22, 45);
+  ctx.fillStyle = "#fff"; rectRedondo(x + 31, y - 182, 30, 10, 5); ctx.fill();
+  // Techo
+  ctx.fillStyle = c.techo; ctx.beginPath();
+  ctx.moveTo(x - 98, y - 106); ctx.lineTo(x, y - 172); ctx.lineTo(x + 98, y - 106); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.beginPath();
+  ctx.moveTo(x - 100, y - 104); ctx.lineTo(x, y - 174); ctx.lineTo(x + 100, y - 104);
+  ctx.quadraticCurveTo(x + 60, y - 112, x + 40, y - 128); ctx.quadraticCurveTo(x, y - 140, x - 40, y - 128);
+  ctx.quadraticCurveTo(x - 60, y - 112, x - 100, y - 104); ctx.fill();
+  // Ventanas con luz
+  [-52, 52].forEach(dx => {
+    ctx.fillStyle = "#ffe082"; ctx.fillRect(x + dx - 16, y - 92, 32, 30);
+    ctx.strokeStyle = "#5a4636"; ctx.lineWidth = 3; ctx.strokeRect(x + dx - 16, y - 92, 32, 30);
+    ctx.beginPath(); ctx.moveTo(x + dx, y - 92); ctx.lineTo(x + dx, y - 62);
+    ctx.moveTo(x + dx - 16, y - 77); ctx.lineTo(x + dx + 16, y - 77); ctx.stroke();
+  });
+  // Puerta de color con su figura
+  ctx.fillStyle = c.color; ctx.strokeStyle = "#3e2c20"; ctx.lineWidth = 3;
+  rectRedondo(x - 26, y - 78, 52, 78, 8); ctx.fill(); ctx.stroke();
+  figura(c.figura, x, y - 44, 17, "#ffffff");
+  // Corona navideña sobre la puerta
+  ctx.strokeStyle = "#2e7d32"; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.arc(x, y - 92, 9, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = "#e53935"; ctx.beginPath(); ctx.arc(x, y - 83, 3, 0, Math.PI * 2); ctx.fill();
+
+  // Aviso: la puerta correcta brilla y una flecha salta sobre el techo
+  const dtAviso = t - juego.avisoPuerta.t;
+  if (juego.avisoPuerta.i === i && dtAviso < 6 && juego.llevando === i) {
+    const p = 0.5 + 0.5 * Math.sin(t * 8);
+    ctx.save();
+    ctx.strokeStyle = `rgba(255,235,59,${0.5 + p * 0.5})`; ctx.lineWidth = 8 + p * 6;
+    rectRedondo(x - 32, y - 84, 64, 90, 12); ctx.stroke();
+    flecha(x, y - 178 - Math.abs(Math.sin(t * 5)) * 10, "#ffd600");
+    ctx.restore();
+  }
+  // Niño feliz que recibió su regalo
+  const nino = juego.ninos.find(n => n.casa === i);
+  if (nino) dibujarNino(x + 52, y + 26, c.color, t - nino.t, c.figura);
+}
+
+function flecha(x, y, color) {
+  ctx.fillStyle = color; ctx.strokeStyle = "#5d4037"; ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x - 14, y - 34); ctx.lineTo(x + 14, y - 34); ctx.lineTo(x + 14, y - 10);
+  ctx.lineTo(x + 28, y - 10); ctx.lineTo(x, y + 18); ctx.lineTo(x - 28, y - 10); ctx.lineTo(x - 14, y - 10);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+}
+
+function dibujarRegalo(x, y, s, color, tipo) {
+  ctx.fillStyle = color; ctx.strokeStyle = "rgba(0,0,0,0.35)"; ctx.lineWidth = 2;
+  rectRedondo(x - s, y - s, s * 2, s * 2, s * 0.2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,0.9)";
+  ctx.fillRect(x - s * 0.14, y - s, s * 0.28, s * 2);
+  // Moño
+  ctx.beginPath(); ctx.ellipse(x - s * 0.35, y - s * 1.15, s * 0.38, s * 0.22, -0.4, 0, Math.PI * 2);
+  ctx.ellipse(x + s * 0.35, y - s * 1.15, s * 0.38, s * 0.22, 0.4, 0, Math.PI * 2); ctx.fill();
+  figura(tipo, x + s * 0.5, y + s * 0.35, s * 0.42, "#ffffff");
+}
+
+function dibujarNino(x, y, color, edad, tipo) {
+  const salto = Math.abs(Math.sin(edad * 6)) * (edad < 3 ? 10 : 3);
+  ctx.save(); ctx.translate(x, y - salto);
+  ctx.fillStyle = "rgba(60,90,130,0.2)";
+  ctx.beginPath(); ctx.ellipse(0, salto, 14, 4, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#3949ab"; ctx.fillRect(-7, -16, 5, 16); ctx.fillRect(2, -16, 5, 16);   // piernas
+  ctx.fillStyle = color; rectRedondo(-10, -40, 20, 26, 6); ctx.fill();                    // abrigo
+  ctx.strokeStyle = color; ctx.lineWidth = 5; ctx.lineCap = "round";
+  const brazo = Math.sin(edad * 10) * 6;
+  ctx.beginPath(); ctx.moveTo(-9, -36); ctx.lineTo(-18, -52 + brazo); ctx.moveTo(9, -36); ctx.lineTo(18, -52 - brazo); ctx.stroke();
+  ctx.fillStyle = "#ffcc9e"; ctx.beginPath(); ctx.arc(0, -50, 10, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#e53935"; ctx.beginPath(); ctx.moveTo(-10, -54); ctx.lineTo(10, -54); ctx.lineTo(4, -70); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(4, -70, 3, 0, Math.PI * 2); ctx.fill(); ctx.fillRect(-11, -56, 22, 4);
+  ctx.fillStyle = "#3e2723"; ctx.beginPath(); ctx.arc(-3.5, -51, 1.5, 0, Math.PI * 2); ctx.arc(3.5, -51, 1.5, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#8d4b3a"; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(0, -47, 4, 0.2, Math.PI - 0.2); ctx.stroke();
+  dibujarRegalo(22, -20, 7, color, tipo);
+  ctx.restore();
+}
+
+function dibujarTaller(t) {
+  const x = taller.x, y = taller.y;
+  ctx.fillStyle = "rgba(90,120,160,0.18)";
+  ctx.beginPath(); ctx.ellipse(x, y, 150, 14, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#c62828"; ctx.strokeStyle = "#5d1a1a"; ctx.lineWidth = 3;
+  ctx.fillRect(x - 135, y - 115, 270, 115); ctx.strokeRect(x - 135, y - 115, 270, 115);
+  // Techo
+  ctx.fillStyle = "#2e7d32"; ctx.beginPath();
+  ctx.moveTo(x - 155, y - 110); ctx.lineTo(x, y - 175); ctx.lineTo(x + 155, y - 110); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#fff"; rectRedondo(x - 158, y - 118, 316, 14, 7); ctx.fill();
+  // Estrella dorada que brilla
+  const s = 1 + Math.sin(t * 3) * 0.08;
+  figura("estrella", x, y - 182, 22 * s, "#ffd54f");
+  // Portón
+  ctx.fillStyle = "#6d4c41"; rectRedondo(x - 45, y - 80, 90, 80, 10); ctx.fill();
+  ctx.strokeStyle = "#3e2723"; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x, y - 80); ctx.lineTo(x, y); ctx.stroke();
+  // Bastones de caramelo
+  [-110, 110].forEach(dx => {
+    ctx.lineWidth = 9; ctx.lineCap = "round";
+    ctx.strokeStyle = "#fff"; ctx.beginPath(); ctx.moveTo(x + dx, y - 4); ctx.lineTo(x + dx, y - 70);
+    ctx.arc(x + dx + 10 * Math.sign(-dx), y - 70, 10, Math.PI * (dx > 0 ? 0 : 1), Math.PI * (dx > 0 ? 1 : 0), dx > 0);
+    ctx.stroke();
+  });
+  // Regalitos en la entrada
+  [[-80, "#1e6fd9"], [80, "#f4b400"]].forEach(([dx, col]) => {
+    ctx.fillStyle = col; ctx.fillRect(x + dx - 12, y - 24, 24, 24);
+    ctx.fillStyle = "#fff"; ctx.fillRect(x + dx - 3, y - 24, 6, 24);
+  });
+}
+
+function dibujarArbol(a) {
+  const x = a.x, y = a.y;
+  ctx.fillStyle = "rgba(90,120,160,0.18)";
+  ctx.beginPath(); ctx.ellipse(x, y, 30, 8, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#6d4c41"; ctx.fillRect(x - 6, y - 18, 12, 18);
+  [[0, 34], [-26, 28], [-50, 20]].forEach(([dy, w]) => {
+    ctx.fillStyle = "#2e7d32"; ctx.beginPath();
+    ctx.moveTo(x - w, y - 16 + dy * 1); ctx.lineTo(x, y - 62 + dy); ctx.lineTo(x + w, y - 16 + dy); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.beginPath();
+    ctx.moveTo(x - w * 0.45, y - 40 + dy); ctx.lineTo(x, y - 62 + dy); ctx.lineTo(x + w * 0.45, y - 40 + dy); ctx.closePath(); ctx.fill();
+  });
+}
+
+// ---------- Dibujo: Tomy en su silla eléctrica ----------
+function dibujarChispas() {
+  ctx.save();
+  for (const c of chispas) {
+    const k = 1 - c.vida / c.dura;
+    ctx.globalAlpha = Math.max(0, k);
+    if (c.estrella) {
+      figura("estrella", c.x, c.y, c.r * (0.6 + k * 0.6), c.color);
+    } else {
+      ctx.fillStyle = c.color;
+      ctx.beginPath(); ctx.arc(c.x, c.y, c.r * (0.4 + k * 0.8), 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function dibujarTomy(t) {
+  const { x, y, mira } = tomy;
+  dibujarChispas();
+  ctx.save();
+  ctx.translate(x, y);
+  // Tras un golpe: parpadea (no puede perder otro corazón) y se tambalea al patinar
+  if (juego.golpe && t - juego.golpe < 2.5 && estado === "jugando") ctx.globalAlpha = Math.floor(t * 10) % 2 ? 0.4 : 1;
+  if (tomy.empuje) ctx.rotate(Math.sin(t * 30) * 0.18 * tomy.empuje.giro);
+  if (juego.resbalon && estado === "jugando") ctx.rotate(Math.sin(t * 22) * 0.3);   // gira al resbalar
+  // Sombra
+  ctx.fillStyle = "rgba(60,90,130,0.25)";
+  ctx.beginPath(); ctx.ellipse(0, 0, 44, 10, 0, 0, Math.PI * 2); ctx.fill();
+  // Mejora: trineo de remolque con un reno de juguete (va detrás de la silla)
+  if (tiene("trineo")) {
+    ctx.save(); ctx.scale(mira * ESCALA_TOMY, ESCALA_TOMY);
+    const sx = -150;   // bien atrás, para que el fuego del cohete no lo toque
+    ctx.strokeStyle = "#8d6e63"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(sx + 28, -14); ctx.lineTo(-30, -22); ctx.stroke();          // cuerda
+    ctx.strokeStyle = "#ffd54f"; ctx.lineWidth = 3; ctx.lineCap = "round";                   // patín
+    ctx.beginPath(); ctx.moveTo(sx - 30, -2); ctx.lineTo(sx + 24, -2); ctx.quadraticCurveTo(sx + 34, -2, sx + 32, -12); ctx.stroke();
+    ctx.fillStyle = "#c62828"; rectRedondo(sx - 28, -24, 52, 18, 6); ctx.fill();             // cuerpo
+    ctx.fillStyle = "#ffd54f"; ctx.fillRect(sx - 28, -24, 52, 4);
+    // Reno de juguete
+    ctx.fillStyle = "#8d6e63"; rectRedondo(sx - 18, -40, 22, 16, 6); ctx.fill();
+    ctx.beginPath(); ctx.arc(sx + 8, -44, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#e53935"; ctx.beginPath(); ctx.arc(sx + 15, -43, 3, 0, Math.PI * 2); ctx.fill();   // nariz roja
+    ctx.fillStyle = "#3e2723"; ctx.beginPath(); ctx.arc(sx + 9, -46, 1.6, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#6d4c41"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(sx + 5, -51); ctx.lineTo(sx + 2, -60); ctx.lineTo(sx - 3, -62);
+    ctx.moveTo(sx + 2, -60); ctx.lineTo(sx + 5, -64); ctx.stroke();
+    ctx.restore();
+  }
+  // Destello al apretar un botón
+  if (tomy.destello > 0) {
+    const d = tomy.destello;
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4 + t;
+      const r = 60 + (1 - d) * 50;
+      figura("estrella", Math.cos(a) * r, -60 + Math.sin(a) * r * 0.7, 9 * d + 2,
+        ["#ffd54f", "#e53935", "#43a047", "#1e88e5"][i % 4]);
+    }
+  }
+  ctx.scale(mira * ESCALA_TOMY, ESCALA_TOMY);
+  const mueve = tomy.moviendo;
+  const vaiven = mueve ? Math.sin(t * 14) * 1.2 : 0;
+  ctx.translate(0, vaiven * 0.5);
+
+  // Cohete turbo (atrás): llamarada en capas con brillo
+  const fuerza = tomy.potencia;   // 0 = apagado, 1 = a todo fuego
+  if (fuerza > 0.02) {
+    const parpadeo = Math.sin(t * 47) * 0.12 + Math.sin(t * 23) * 0.1;
+    const L = (46 + tomy.arranque * 40) * fuerza * (1 + parpadeo);
+    const bx = -56, by = -48;
+    ctx.save();
+    const brillo = ctx.createRadialGradient(bx - L * 0.35, by, 2, bx - L * 0.35, by, L * 0.9);
+    brillo.addColorStop(0, `rgba(255,120,0,${0.35 * fuerza})`);
+    brillo.addColorStop(1, "rgba(255,90,0,0)");
+    ctx.fillStyle = brillo; ctx.beginPath(); ctx.arc(bx - L * 0.35, by, L * 0.9, 0, Math.PI * 2); ctx.fill();
+    const capa = (largo, alto, color) => {
+      ctx.fillStyle = color; ctx.beginPath();
+      ctx.moveTo(bx, by - alto);
+      ctx.quadraticCurveTo(bx - largo * 0.55, by - alto * 1.1, bx - largo, by + Math.sin(t * 30) * 2);
+      ctx.quadraticCurveTo(bx - largo * 0.55, by + alto * 1.1, bx, by + alto);
+      ctx.closePath(); ctx.fill();
+    };
+    const pal = tiene("dorado")
+      ? ["#ff8f00", "#ffb300", "#ffd54f", "#fff59d", "#ffffff"]     // fuego dorado (mejora)
+      : ["#c62828", "#ff3d00", "#ff9100", "#ffd600", "#fffde7"];
+    const extra = tiene("dorado") ? 1.25 : 1;
+    capa(L * 1.05 * extra, 15, pal[0]);
+    capa(L * extra,        13, pal[1]);
+    capa(L * 0.78 * extra, 10, pal[2]);
+    capa(L * 0.52 * extra, 7,  pal[3]);
+    capa(L * 0.28 * extra, 4,  pal[4]);
+    ctx.restore();
+  }
+  // Cuerpo del cohete con aletas
+  ctx.fillStyle = "#e53935";
+  ctx.beginPath(); ctx.moveTo(-44, -62); ctx.lineTo(-56, -70); ctx.lineTo(-52, -58); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-44, -34); ctx.lineTo(-56, -26); ctx.lineTo(-52, -38); ctx.fill();
+  ctx.fillStyle = "#cfd8dc"; ctx.strokeStyle = "#455a64"; ctx.lineWidth = 2;
+  rectRedondo(-54, -60, 22, 24, 7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#e53935"; ctx.fillRect(-54, -51, 22, 5);
+  ctx.fillStyle = "#37474f"; rectRedondo(-58, -55, 6, 14, 2); ctx.fill();   // tobera
+
+  // Batería bajo el asiento
+  ctx.fillStyle = "#37474f"; rectRedondo(-26, -42, 52, 18, 4); ctx.fill();
+  // Regalo colgado atrás del respaldo (como Tomy lleva sus cosas en la vida real)
+  if (juego.llevando !== null && estado !== "inicio") {
+    const r = juego.llevando;
+    const vaivenRegalo = mueve ? Math.sin(t * 9) * 1.5 : 0;
+    dibujarRegalo(-58, -84 + vaivenRegalo, 18, casas[r].color, casas[r].figura);
+    // Correas que lo sujetan al respaldo
+    ctx.strokeStyle = "#212121"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(-40, -98 + vaivenRegalo); ctx.lineTo(-30, -100);
+    ctx.moveTo(-40, -72 + vaivenRegalo); ctx.lineTo(-30, -70); ctx.stroke();
+  }
+  // Respaldo
+  ctx.fillStyle = "#263238"; rectRedondo(-38, -108, 12, 64, 5); ctx.fill();
+  // Mejora: guirnalda de luces de colores en el respaldo
+  if (tiene("luces")) {
+    const col = ["#ff5252", "#ffeb3b", "#69f0ae", "#40c4ff", "#e040fb"];
+    ctx.strokeStyle = "#1b5e20"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-32, -108); ctx.quadraticCurveTo(-42, -90, -32, -76); ctx.quadraticCurveTo(-42, -60, -32, -46); ctx.stroke();
+    for (let i = 0; i < 6; i++) {
+      const on = (Math.floor(t * 4) + i) % 3 !== 0;
+      ctx.fillStyle = on ? col[i % 5] : "#555";
+      ctx.beginPath(); ctx.arc(-37 + (i % 2) * 3, -104 + i * 11, 4, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  // Asiento
+  ctx.fillStyle = "#37474f"; rectRedondo(-34, -50, 66, 10, 4); ctx.fill();
+  // Apoyapiés
+  ctx.strokeStyle = "#546e7a"; ctx.lineWidth = 4; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(26, -44); ctx.lineTo(36, -14); ctx.stroke();
+  ctx.fillStyle = "#546e7a"; ctx.fillRect(28, -16, 20, 5);
+
+  // Rueda grande trasera
+  ctx.save(); ctx.translate(-10, -26);
+  ctx.fillStyle = "#212121"; ctx.beginPath(); ctx.arc(0, 0, 26, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#90a4ae"; ctx.beginPath(); ctx.arc(0, 0, 19, 0, Math.PI * 2); ctx.fill();
+  ctx.rotate(tomy.giroRueda);
+  ctx.strokeStyle = "#cfd8dc"; ctx.lineWidth = 3;
+  for (let i = 0; i < 5; i++) { ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(i * 1.2566) * 18, Math.sin(i * 1.2566) * 18); ctx.stroke(); }
+  // Luces navideñas en la rueda
+  const luces = ["#ff5252", "#ffeb3b", "#69f0ae", "#40c4ff", "#e040fb"];
+  for (let i = 0; i < 10; i++) {
+    const a = i * Math.PI / 5;
+    const on = mueve ? (Math.floor(t * 8) + i) % 2 === 0 : i % 2 === 0;
+    ctx.fillStyle = on ? luces[i % 5] : "#555";
+    ctx.beginPath(); ctx.arc(Math.cos(a) * 22.5, Math.sin(a) * 22.5, tiene("luces") ? 3.8 : 2.6, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = "#455a64"; ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  // Rueda delantera pequeña
+  ctx.fillStyle = "#212121"; ctx.beginPath(); ctx.arc(30, -9, 9, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#90a4ae"; ctx.beginPath(); ctx.arc(30, -9, 4, 0, Math.PI * 2); ctx.fill();
+
+  // Piernas (jeans)
+  ctx.strokeStyle = "#1e5aa8"; ctx.lineWidth = 15; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(-14, -56); ctx.lineTo(20, -56); ctx.lineTo(30, -24); ctx.stroke();
+  // Zapatilla
+  ctx.fillStyle = "#e53935"; rectRedondo(26, -24, 22, 10, 5); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.fillRect(26, -17, 22, 3);
+
+  // Cuerpo (chaleco rojo navideño)
+  ctx.fillStyle = "#d32f2f"; rectRedondo(-28, -104, 34, 52, 12); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.fillRect(-28, -62, 34, 6);
+
+  // Apoyabrazos con el JOYSTICK de la silla
+  ctx.fillStyle = "#263238"; rectRedondo(-24, -70, 46, 7, 3); ctx.fill();
+  ctx.fillStyle = "#37474f"; rectRedondo(10, -78, 16, 10, 3); ctx.fill();
+  ctx.strokeStyle = "#212121"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(18, -78); ctx.lineTo(18, -88); ctx.stroke();
+  ctx.fillStyle = "#1e88e5"; ctx.beginPath(); ctx.arc(18, -90, 5, 0, Math.PI * 2); ctx.fill();
+  // Brazo y mano izquierda sobre el joystick
+  ctx.strokeStyle = "#d32f2f"; ctx.lineWidth = 11;
+  ctx.beginPath(); ctx.moveTo(-12, -96); ctx.lineTo(-2, -76); ctx.lineTo(13, -84); ctx.stroke();
+  ctx.fillStyle = "#ffcc9e"; ctx.beginPath(); ctx.arc(16, -86, 6, 0, Math.PI * 2); ctx.fill();
+
+  // Cabeza
+  const hy = -124;
+  ctx.fillStyle = "#ffcc9e"; ctx.beginPath(); ctx.arc(-6, hy, 21, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(-20, hy + 2, 5, 0, Math.PI * 2); ctx.fill();   // oreja
+  // Pelo rubio
+  ctx.fillStyle = "#f6c945";
+  ctx.beginPath(); ctx.arc(-8, hy - 4, 22, Math.PI * 0.95, Math.PI * 2.05); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-30, hy - 2); ctx.quadraticCurveTo(-32, hy + 12, -22, hy + 10);
+  ctx.lineTo(-18, hy - 6); ctx.fill();
+  ctx.beginPath();  // flequillo
+  ctx.moveTo(-14, hy - 22); ctx.quadraticCurveTo(10, hy - 26, 16, hy - 8);
+  ctx.quadraticCurveTo(6, hy - 14, 0, hy - 10); ctx.quadraticCurveTo(-4, hy - 16, -14, hy - 12); ctx.fill();
+  ctx.fillStyle = "#e0a92a"; ctx.beginPath(); ctx.arc(-14, hy - 22, 4, 0, Math.PI * 2); ctx.fill();
+  // Lentes de marco azul
+  ctx.strokeStyle = "#1565c0"; ctx.lineWidth = 3.2;
+  ctx.fillStyle = "rgba(200,230,255,0.35)";
+  ctx.beginPath(); ctx.arc(-1, hy - 1, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.arc(14, hy - 1, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(6, hy - 2); ctx.lineTo(8, hy - 2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-8, hy - 2); ctx.lineTo(-18, hy); ctx.stroke();
+  // Ojos y sonrisa
+  // Ojos azules: blanco, iris azul, pupila y brillo
+  [[0, 3.6], [14, 3.2]].forEach(([ex, r]) => {
+    ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(ex, hy - 1, r + 0.8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#2f8bff"; ctx.beginPath(); ctx.arc(ex + 0.6, hy - 1, r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#0d2a5c"; ctx.beginPath(); ctx.arc(ex + 0.8, hy - 1, r * 0.45, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(ex - 0.4, hy - 2.4, r * 0.3, 0, Math.PI * 2); ctx.fill();
+  });
+  ctx.strokeStyle = "#8d4b3a"; ctx.lineWidth = 2.2;
+  ctx.beginPath(); ctx.arc(7, hy + 8, 6, 0.2, Math.PI - 0.6); ctx.stroke();
+  ctx.fillStyle = "rgba(255,120,120,0.35)";
+  ctx.beginPath(); ctx.arc(-6, hy + 7, 4, 0, Math.PI * 2); ctx.fill();
+
+  // Mejora: gorro de Santa
+  if (tiene("gorro")) {
+    ctx.fillStyle = "#e53935";
+    ctx.beginPath();
+    ctx.moveTo(-28, hy - 14); ctx.quadraticCurveTo(-8, hy - 52, -40, hy - 48);
+    ctx.quadraticCurveTo(-20, hy - 40, 14, hy - 14); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    rectRedondo(-31, hy - 20, 48, 11, 5); ctx.fill();
+    ctx.beginPath(); ctx.arc(-41, hy - 47, 6, 0, Math.PI * 2); ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+// ---------- Dibujo: nieve, indicadores y pantalla de inicio ----------
+function dibujarNieve(dt, t) {
+  ctx.fillStyle = "rgba(255,255,255,0.9)";
+  for (const c of copos) {
+    c.y += c.v * dt; c.x += Math.sin(t + c.f) * 10 * dt;
+    if (c.y > ALTO + 5) { c.y = -5; c.x = Math.random() * ANCHO; }
+    ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function dibujarIndicadorJoystick() {
+  ctx.save();
+  ctx.globalAlpha = 0.85;
+  ctx.fillStyle = joystickConectado ? "#43a047" : "#9e9e9e";
+  rectRedondo(16, 14, 64, 44, 12); ctx.fill();
+  // Icono de palanca
+  ctx.fillStyle = "#fff"; rectRedondo(28, 42, 40, 9, 4); ctx.fill();
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(48, 42); ctx.lineTo(48, 26); ctx.stroke();
+  ctx.fillStyle = "#e53935"; ctx.beginPath(); ctx.arc(48, 24, 7, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+// Burbuja con el regalo grande cuando Tomy está frente a una puerta: "¡aprieta para entregar!"
+function posBurbuja() {
+  if (estado !== "jugando" || juego.fiesta || juego.llevando === null || juego.puerta < 0) return null;
+  if (tomy.y - 215 < 125) return { x: tomy.x + (tomy.x > ANCHO / 2 ? -125 : 125), y: tomy.y - 95 };
+  return { x: tomy.x, y: tomy.y - 215 };
+}
+function dibujarBurbujaEntrega(t) {
+  const pb = posBurbuja();
+  if (!pb) return;
+  const r = juego.llevando;
+  const x = pb.x, y = pb.y + Math.sin(t * 4) * 5;
+  const s = 1 + Math.sin(t * 6) * 0.07;
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  ctx.fillStyle = "rgba(255,255,255,0.95)"; ctx.strokeStyle = "#ffd600"; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.arc(0, 0, 46, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-10, 42); ctx.lineTo(0, 62); ctx.lineTo(10, 42); ctx.fill();
+  dibujarRegalo(0, 6, 22, casas[r].color, casas[r].figura);
+  ctx.restore();
+}
+
+// Flecha que salta sobre el taller cuando hay que ir a buscar un regalo
+function dibujarGuiaTaller(t) {
+  if (juego.fiesta || juego.llevando !== null || estado !== "jugando") return;
+  flecha(taller.x, taller.y - 225 - Math.abs(Math.sin(t * 4)) * 16, "#69f0ae");
+}
+
+// Marcador: los 5 regalos de la ronda y las estrellas ganadas (sin texto que leer)
+function dibujarMarcador(t) {
+  if (estado !== "jugando") return;
+  ctx.save();
+  // Si Tomy pasa por debajo del marcador, este se vuelve transparente para no taparlo
+  const tapa = (tomy.y < 300 && Math.abs(tomy.x - ANCHO / 2) < 260) ||
+               (juego.avisoPuerta.i === 1 && juego.llevando === 1 && t - juego.avisoPuerta.t < 6);   // flecha sobre la casa azul
+  const tapaEstrellas = tomy.y < 300 && tomy.x > ANCHO - 230;
+  ctx.globalAlpha = tapa ? 0.25 : 1;
+  ctx.fillStyle = "rgba(255,255,255,0.8)";
+  rectRedondo(ANCHO / 2 - 190, 10, 380, 62, 18); ctx.fill();
+  casas.forEach((c, i) => {
+    const x = ANCHO / 2 - 152 + i * 76, y = 46;
+    const hecho = juego.entregadas.has(i), lleva = juego.llevando === i;
+    ctx.globalAlpha = (hecho || lleva ? 1 : 0.3) * (tapa ? 0.25 : 1);
+    const s = lleva ? 15 + Math.sin(t * 6) * 2 : 13;
+    dibujarRegalo(x, y, s, c.color, c.figura);
+    if (hecho) {
+      ctx.globalAlpha = tapa ? 0.25 : 1; ctx.strokeStyle = "#2e7d32"; ctx.lineWidth = 6; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(x - 9, y + 2); ctx.lineTo(x - 2, y + 10); ctx.lineTo(x + 12, y - 8); ctx.stroke();
+    }
+  });
+  ctx.globalAlpha = tapaEstrellas ? 0.25 : 1;
+  // Estrellas
+  ctx.fillStyle = "rgba(255,255,255,0.8)";
+  rectRedondo(ANCHO - 150, 10, 134, 62, 18); ctx.fill();
+  figura("estrella", ANCHO - 112, 41, 22, "#ffc107");
+  ctx.fillStyle = "#5d4037"; ctx.font = "bold 40px 'Segoe UI', Arial, sans-serif"; ctx.textAlign = "left";
+  ctx.fillText(String(juego.estrellas), ANCHO - 82, 56);
+  ctx.restore();
+}
+
+// ---------- Obstáculos ----------
+// Hielo marcado por el escáner: borde naranja que titila durante 6 segundos
+function dibujarMarcasHielo(t) {
+  for (const c of juego.charcos) {
+    const edad = t - c.visto;
+    if (edad > 6) continue;
+    const p = 0.5 + 0.5 * Math.sin(t * 8);
+    ctx.save(); ctx.translate(c.x, c.y);
+    ctx.globalAlpha = edad > 5 ? 6 - edad : 1;
+    ctx.strokeStyle = `rgba(255,${120 + p * 80},0,1)`; ctx.lineWidth = 5 + p * 3; ctx.setLineDash([12, 8]);
+    ctx.beginPath(); ctx.ellipse(0, 0, c.rx + 10, c.ry + 8, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    // Signo de "cuidado"
+    ctx.fillStyle = "#ff9100"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(0, -c.ry - 46); ctx.lineTo(18, -c.ry - 16); ctx.lineTo(-18, -c.ry - 16); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.fillRect(-2.5, -c.ry - 38, 5, 13); ctx.fillRect(-2.5, -c.ry - 22, 5, 4);
+    ctx.restore();
+  }
+}
+
+// Efecto del escáner: ondas de radar desde la silla y un rayo de luz hasta el destino
+function dibujarEscaner(t) {
+  const edad = t - juego.escaner;
+  if (edad > 4 || !juego.objetivoEscaner) return;
+  const ox = tomy.x, oy = tomy.y - 60;
+  ctx.save();
+  // Ondas
+  for (let k = 0; k < 3; k++) {
+    const e = edad - k * 0.2;
+    if (e < 0 || e > 1.2) continue;
+    ctx.globalAlpha = 1 - e / 1.2;
+    ctx.strokeStyle = "#00e5ff"; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.ellipse(ox, oy + 40, e * 420, e * 250, 0, 0, Math.PI * 2); ctx.stroke();
+  }
+  // Rayo hasta el destino, con puntitos que avanzan
+  const d = juego.objetivoEscaner;
+  ctx.globalAlpha = edad > 3 ? 4 - edad : 1;
+  ctx.strokeStyle = "rgba(0,229,255,0.45)"; ctx.lineWidth = 14; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(d.x, d.y); ctx.stroke();
+  const largo = Math.hypot(d.x - ox, d.y - oy);
+  for (let s = (t * 220) % 40; s < largo; s += 40) {
+    const k = s / largo;
+    figura("estrella", ox + (d.x - ox) * k, oy + (d.y - oy) * k, 7, "#ffffff");
+  }
+  ctx.fillStyle = "rgba(0,229,255,0.35)";
+  ctx.beginPath(); ctx.arc(d.x, d.y, 50 + Math.sin(t * 8) * 8, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+// Botón de acción grande para la tablet (escáner o entregar, según dónde esté Tomy)
+function dibujarBotonAccion(t) {
+  if (estado !== "jugando" || !modoTactil) return;
+  const { x, y, r } = BOTON_ACCION;
+  const apretado = performance.now() / 1000 - BOTON_ACCION.t < 0.15;
+  ctx.save();
+  ctx.globalAlpha = 0.9;
+  ctx.fillStyle = apretado ? "#00838f" : "#00acc1"; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.arc(x, y, apretado ? r - 4 : r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  // Ícono de radar
+  ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 4;
+  [14, 28, 42].forEach(rr => { ctx.beginPath(); ctx.arc(x, y + 14, rr, -Math.PI * 0.85, -Math.PI * 0.15); ctx.stroke(); });
+  ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(x, y + 14, 6, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function dibujarCharcos(t) {
+  for (const c of juego.charcos) {
+    ctx.save(); ctx.translate(c.x, c.y);
+    ctx.fillStyle = "#9fd8f5"; ctx.strokeStyle = "#5aa9d6"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.ellipse(0, 0, c.rx, c.ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#c9ecff";
+    ctx.beginPath(); ctx.ellipse(-8, -4, c.rx * 0.6, c.ry * 0.45, 0, 0, Math.PI * 2); ctx.fill();
+    // Brillos que titilan
+    const b = 0.5 + 0.5 * Math.sin(t * 3 + c.x);
+    ctx.strokeStyle = `rgba(255,255,255,${0.5 + b * 0.5})`; ctx.lineWidth = 3; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(-24, -6); ctx.lineTo(-10, -12); ctx.moveTo(10, 6); ctx.lineTo(22, 1); ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function dibujarBola(b) {
+  ctx.save(); ctx.translate(b.x, b.y);
+  ctx.fillStyle = "rgba(60,90,130,0.25)";
+  ctx.beginPath(); ctx.ellipse(0, 0, RADIO_BOLA + 4, 7, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.translate(0, -RADIO_BOLA);
+  const g = ctx.createRadialGradient(-7, -8, 3, 0, 0, RADIO_BOLA);
+  g.addColorStop(0, "#ffffff"); g.addColorStop(1, "#c5d6e8");
+  ctx.fillStyle = g; ctx.strokeStyle = "#8fa9c4"; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(0, 0, RADIO_BOLA, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  // Marcas que giran para que se note que rueda
+  ctx.rotate(b.giro);
+  ctx.fillStyle = "#a9c0d8";
+  [[8, 3, 4], [-6, 9, 3], [-4, -10, 3.5]].forEach(([x, y, r]) => { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); });
+  ctx.restore();
+}
+
+// Capa de oscuridad para la ronda de noche, con "agujeros" de luz
+const capaNoche = document.createElement("canvas");
+capaNoche.width = ANCHO; capaNoche.height = ALTO;
+const cn = capaNoche.getContext("2d");
+function luz(x, y, r) {
+  const g = cn.createRadialGradient(x, y, r * 0.3, x, y, r);
+  g.addColorStop(0, "rgba(0,0,0,1)"); g.addColorStop(1, "rgba(0,0,0,0)");
+  cn.fillStyle = g; cn.beginPath(); cn.arc(x, y, r, 0, Math.PI * 2); cn.fill();
+}
+function dibujarAmbiente(t) {
+  if (estado === "final") {
+    cn.globalCompositeOperation = "source-over";
+    cn.clearRect(0, 0, ANCHO, ALTO);
+    cn.fillStyle = "rgba(10,20,60,0.5)"; cn.fillRect(0, 0, ANCHO, ALTO);
+    cn.globalCompositeOperation = "destination-out";
+    luz(660, 470, 330);                                  // foco sobre Santa y Tomy
+    casas.forEach(c => { luz(c.x - 52, c.y - 77, 70); luz(c.x + 52, c.y - 77, 70); });
+    ctx.drawImage(capaNoche, 0, 0);
+    return;
+  }
+  if (estado !== "jugando") return;
+  if (juego.ronda === 2) {
+    ctx.fillStyle = "rgba(255,140,60,0.14)"; ctx.fillRect(0, 0, ANCHO, ALTO);
+  } else if (juego.ronda === 3) {
+    cn.globalCompositeOperation = "source-over";
+    cn.clearRect(0, 0, ANCHO, ALTO);
+    cn.fillStyle = "rgba(10,20,60,0.62)"; cn.fillRect(0, 0, ANCHO, ALTO);
+    cn.globalCompositeOperation = "destination-out";
+    luz(tomy.x, tomy.y - 50, 250 + Math.sin(t * 6) * 6);      // luces de la silla
+    casas.forEach(c => { luz(c.x - 52, c.y - 77, 70); luz(c.x + 52, c.y - 77, 70); luz(c.x, c.y - 30, 80); });
+    luz(taller.x, taller.y - 90, 160);
+    luz(taller.x, taller.y - 182, 60);
+    ctx.drawImage(capaNoche, 0, 0);
+    // De noche, las bolas de nieve brillan un poco para que se vean venir
+    for (const b of juego.bolas) {
+      ctx.fillStyle = "rgba(200,230,255,0.25)";
+      ctx.beginPath(); ctx.arc(b.x, b.y - RADIO_BOLA, RADIO_BOLA + 14, 0, Math.PI * 2); ctx.fill();
+      dibujarBola(b);
+    }
+  }
+}
+
+// Corazones y el ícono de la ronda (sol, atardecer, luna)
+function dibujarVidas(t) {
+  if (estado !== "jugando") return;
+  ctx.save();
+  ctx.fillStyle = "rgba(255,255,255,0.8)";
+  rectRedondo(92, 10, 250, 62, 18); ctx.fill();
+  for (let i = 0; i < 3; i++) {
+    const vivo = i < juego.vidas;
+    const reciente = !vivo && i === juego.vidas && t - juego.golpe < 1;
+    const s = reciente ? 18 + Math.sin(t * 20) * 4 : 17;
+    figura("corazon", 128 + i * 50, 42, s, vivo ? "#e53935" : "#cfd8dc");
+  }
+  // Ronda
+  const rx = 300, ry = 41;
+  if (juego.ronda === 1) { figura("circulo", rx, ry, 20, "#ffc107"); }
+  else if (juego.ronda === 2) {
+    figura("circulo", rx, ry + 4, 18, "#ff7043");
+    ctx.fillStyle = "#f4f8fc"; ctx.fillRect(rx - 24, ry + 8, 48, 20);
+    ctx.strokeStyle = "#ff7043"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(rx - 22, ry + 9); ctx.lineTo(rx + 22, ry + 9); ctx.stroke();
+  } else { figura("luna", rx, ry, 20, "#3949ab"); }
+  ctx.restore();
+}
+
+// Pantalla breve al perder los 3 corazones
+function dibujarReintento(t) {
+  if (!juego.reintento) return;
+  ctx.fillStyle = "rgba(20,40,80,0.35)"; ctx.fillRect(0, 0, ANCHO, ALTO);
+  const s = 1 + Math.sin(t * 4) * 0.08;
+  ctx.save(); ctx.translate(ANCHO / 2, ALTO / 2 - 20); ctx.scale(s, s);
+  ctx.fillStyle = "rgba(255,255,255,0.95)";
+  ctx.beginPath(); ctx.arc(0, 0, 110, 0, Math.PI * 2); ctx.fill();
+  figura("corazon", 0, 0, 60, "#e53935");
+  // Flecha circular de "otra vez"
+  ctx.strokeStyle = "#43a047"; ctx.lineWidth = 12; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.arc(0, 0, 88, -Math.PI * 0.35, Math.PI * 1.3); ctx.stroke();
+  const a = Math.PI * 1.3, px = Math.cos(a) * 88, py = Math.sin(a) * 88;
+  ctx.fillStyle = "#43a047"; ctx.beginPath();
+  ctx.moveTo(px + 20, py + 6); ctx.lineTo(px - 6, py + 24); ctx.lineTo(px - 10, py - 12); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+function dibujarPalanca() {
+  if (estado !== "jugando") return;
+  ctx.save();
+  if (palanca.id !== null) {
+    const dx = palanca.x - palanca.bx, dy = palanca.y - palanca.by, d = Math.hypot(dx, dy);
+    const k = d > RADIO_PALANCA ? RADIO_PALANCA / d : 1;
+    ctx.fillStyle = "rgba(255,255,255,0.35)"; ctx.strokeStyle = "rgba(30,90,170,0.6)"; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(palanca.bx, palanca.by, RADIO_PALANCA, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "rgba(30,136,229,0.85)";
+    ctx.beginPath(); ctx.arc(palanca.bx + dx * k, palanca.by + dy * k, 34, 0, Math.PI * 2); ctx.fill();
+  } else if (modoTactil && !joystickConectado) {
+    // Pista suave de dónde poner el dedo
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = "#ffffff"; ctx.strokeStyle = "#1e5aa8"; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(150, 600, RADIO_PALANCA, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#1e88e5"; ctx.beginPath(); ctx.arc(150, 600, 30, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function dibujarFuegos() {
+  for (const f of juego.fuegos) {
+    ctx.globalAlpha = Math.max(0, 1 - f.vida / f.dura);
+    ctx.fillStyle = f.color;
+    ctx.beginPath(); ctx.arc(f.x, f.y, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(f.x - f.vx * 0.05, f.y - f.vy * 0.05, 4, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ---------- Gran final: Santa, trineo volador y medalla ----------
+const SANTA = { x: 530, y: 560 };
+function dibujarSanta(x, y, t) {
+  const edad = t - finalJuego.t;
+  ctx.save(); ctx.translate(x, y); ctx.scale(1.5, 1.5);
+  const salto = Math.abs(Math.sin(edad * 3)) * 4;
+  ctx.translate(0, -salto);
+  ctx.fillStyle = "rgba(60,90,130,0.25)";
+  ctx.beginPath(); ctx.ellipse(0, salto, 40, 9, 0, 0, Math.PI * 2); ctx.fill();
+  // Botas
+  ctx.fillStyle = "#212121"; rectRedondo(-24, -12, 20, 12, 4); ctx.fill(); rectRedondo(4, -12, 20, 12, 4); ctx.fill();
+  // Cuerpo
+  ctx.fillStyle = "#d32f2f";
+  ctx.beginPath(); ctx.ellipse(0, -52, 36, 44, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#ffffff"; ctx.fillRect(-4, -94, 8, 82);
+  ctx.fillStyle = "#212121"; ctx.fillRect(-36, -48, 72, 10);
+  ctx.fillStyle = "#ffd54f"; rectRedondo(-9, -50, 18, 14, 3); ctx.fill();
+  ctx.fillStyle = "#fff"; rectRedondo(-30, -16, 60, 9, 4); ctx.fill();
+  // Brazo izquierdo en la cintura, brazo derecho saludando
+  ctx.strokeStyle = "#d32f2f"; ctx.lineWidth = 13; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(-30, -78); ctx.lineTo(-44, -56); ctx.lineTo(-32, -44); ctx.stroke();
+  const ola = Math.sin(edad * 7) * 0.5;
+  ctx.save(); ctx.translate(30, -80); ctx.rotate(-1.1 + ola);
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(30, 0); ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.fillRect(28, -7, 6, 14);
+  ctx.fillStyle = "#ffcc9e"; ctx.beginPath(); ctx.arc(40, 0, 8, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  // Cabeza
+  ctx.fillStyle = "#ffcc9e"; ctx.beginPath(); ctx.arc(0, -110, 22, 0, Math.PI * 2); ctx.fill();
+  // Barba blanca
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath(); ctx.moveTo(-22, -110); ctx.quadraticCurveTo(-26, -70, 0, -62); ctx.quadraticCurveTo(26, -70, 22, -110);
+  ctx.quadraticCurveTo(0, -98, -22, -110); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-7, -101, 9, 4, 0.2, 0, Math.PI * 2); ctx.ellipse(7, -101, 9, 4, -0.2, 0, Math.PI * 2); ctx.fill();
+  // Ojos, nariz y mejillas
+  ctx.fillStyle = "#3e2723"; ctx.beginPath(); ctx.arc(-7, -114, 2.5, 0, Math.PI * 2); ctx.arc(7, -114, 2.5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#ef9a9a"; ctx.beginPath(); ctx.arc(0, -106, 4.5, 0, Math.PI * 2); ctx.fill();
+  // Gorro
+  ctx.fillStyle = "#d32f2f";
+  ctx.beginPath(); ctx.moveTo(-22, -124); ctx.quadraticCurveTo(0, -170, 34, -150); ctx.lineTo(22, -124); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#fff"; rectRedondo(-25, -130, 50, 11, 5); ctx.fill();
+  ctx.beginPath(); ctx.arc(35, -150, 7, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function dibujarTrineoVolador(t) {
+  const edad = t - finalJuego.t;
+  const x = -260 + ((edad * 170) % 1900), y = 120 + Math.sin(edad * 2) * 18;
+  ctx.save(); ctx.translate(x, y);
+  // Estela de estrellitas
+  for (let k = 1; k < 8; k++) figura("estrella", -60 - k * 22, Math.sin(edad * 6 + k) * 6, 5 - k * 0.4, "#ffd54f");
+  // Trineo
+  ctx.fillStyle = "#c62828"; rectRedondo(-60, -22, 60, 24, 8); ctx.fill();
+  ctx.strokeStyle = "#ffd54f"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(-64, 8); ctx.lineTo(6, 8); ctx.quadraticCurveTo(14, 8, 12, -2); ctx.stroke();
+  ctx.fillStyle = "#43a047"; rectRedondo(-54, -38, 22, 18, 3); ctx.fill();   // saco con regalos
+  ctx.fillStyle = "#1e88e5"; rectRedondo(-34, -32, 16, 12, 3); ctx.fill();
+  // Renos
+  [30, 78].forEach(rx => {
+    ctx.fillStyle = "#8d6e63"; rectRedondo(rx - 14, -18, 30, 14, 6); ctx.fill();
+    ctx.strokeStyle = "#8d6e63"; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(rx - 8, -6); ctx.lineTo(rx - 12 + Math.sin(edad * 12) * 5, 6);
+    ctx.moveTo(rx + 10, -6); ctx.lineTo(rx + 14 - Math.sin(edad * 12) * 5, 6); ctx.stroke();
+    ctx.fillStyle = "#8d6e63"; ctx.beginPath(); ctx.arc(rx + 20, -24, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#5d4037"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(rx + 18, -31); ctx.lineTo(rx + 14, -42); ctx.moveTo(rx + 16, -37); ctx.lineTo(rx + 10, -40); ctx.stroke();
+  });
+  ctx.fillStyle = "#ff1744"; ctx.beginPath(); ctx.arc(106, -23, 3.5, 0, Math.PI * 2); ctx.fill();   // nariz roja
+  ctx.strokeStyle = "#ffd54f"; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(8, -12); ctx.lineTo(16, -12); ctx.moveTo(46, -12); ctx.lineTo(64, -12); ctx.stroke();
+  ctx.restore();
+}
+
+function dibujarMedalla(x, y, t) {
+  const edad = t - finalJuego.t;
+  if (edad < 3) return;   // aparece después del saludo de Santa
+  const entra = Math.min(1, (edad - 3) / 0.6);
+  const s = entra * (1 + Math.sin(t * 4) * 0.06);
+  ctx.save(); ctx.translate(x, y + Math.sin(t * 3) * 6); ctx.scale(s, s);
+  // Cinta
+  ctx.fillStyle = "#1e88e5"; ctx.beginPath(); ctx.moveTo(-22, -70); ctx.lineTo(-6, -20); ctx.lineTo(6, -20); ctx.lineTo(-6, -70); ctx.fill();
+  ctx.fillStyle = "#e53935"; ctx.beginPath(); ctx.moveTo(22, -70); ctx.lineTo(6, -20); ctx.lineTo(-6, -20); ctx.lineTo(6, -70); ctx.fill();
+  // Rayos de brillo
+  ctx.strokeStyle = "rgba(255,213,79,0.7)"; ctx.lineWidth = 5;
+  for (let k = 0; k < 12; k++) {
+    const a = k * Math.PI / 6 + t;
+    ctx.beginPath(); ctx.moveTo(Math.cos(a) * 52, Math.sin(a) * 52); ctx.lineTo(Math.cos(a) * 68, Math.sin(a) * 68); ctx.stroke();
+  }
+  // Medalla de oro con estrella
+  ctx.fillStyle = "#ffb300"; ctx.beginPath(); ctx.arc(0, 0, 44, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#ffd54f"; ctx.beginPath(); ctx.arc(0, 0, 36, 0, Math.PI * 2); ctx.fill();
+  figura("estrella", 0, 2, 26, "#ff8f00");
+  ctx.restore();
+}
+
+function dibujarInicio(t) {
+  ctx.fillStyle = "rgba(20,40,80,0.45)"; ctx.fillRect(0, 0, ANCHO, ALTO);
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#fff"; ctx.font = "bold 64px 'Segoe UI', Arial, sans-serif";
+  ctx.lineWidth = 8; ctx.strokeStyle = "#b71c1c";
+  ctx.strokeText("Tomy, Ayudante de Santa", ANCHO / 2, 130);
+  ctx.fillText("Tomy, Ayudante de Santa", ANCHO / 2, 130);
+  // Tomy grande, con su silla y sus mejoras
+  const gx = tomy.x, gy = tomy.y, gm = tomy.mira, gp = tomy.potencia;
+  tomy.x = 0; tomy.y = 0; tomy.mira = 1; tomy.potencia = 0.8;
+  ctx.save(); ctx.translate(430, 600 + Math.sin(t * 2) * 4); ctx.scale(1.9, 1.9);
+  dibujarTomy(t);
+  ctx.restore();
+  tomy.x = gx; tomy.y = gy; tomy.mira = gm; tomy.potencia = gp;
+  // Botón gigante ▶
+  const s = 1 + Math.sin(t * 3) * 0.06;
+  ctx.save(); ctx.translate(840, 420); ctx.scale(s, s);
+  ctx.fillStyle = "#43a047"; ctx.beginPath(); ctx.arc(0, 0, 95, 0, Math.PI * 2); ctx.fill();
+  ctx.lineWidth = 8; ctx.strokeStyle = "#fff"; ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.beginPath();
+  ctx.moveTo(-28, -45); ctx.lineTo(50, 0); ctx.lineTo(-28, 45); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+// ---------- Bucle principal ----------
+let tAnterior = performance.now();
+function bucle(ahora) {
+  const dt = Math.min(0.05, (ahora - tAnterior) / 1000);
+  tAnterior = ahora;
+  const t = ahora / 1000;
+  actualizar(dt, t);
+  programarMusica();
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = "#e6eff8"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(escala, 0, 0, escala, offX, offY);
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, ANCHO, ALTO); ctx.clip();
+
+  dibujarSuelo();
+  dibujarHuellas(t);
+  if (estado === "jugando") dibujarCharcos(t);
+  // Ordenar por profundidad (lo de más abajo se dibuja encima)
+  const cosas = [
+    ...casas.map((c, i) => ({ y: c.y, d: () => dibujarCasa(c, t, i) })),
+    ...arboles.map(a => ({ y: a.y, d: () => dibujarArbol(a) })),
+    { y: taller.y, d: () => dibujarTaller(t) },
+    ...(estado !== "inicio" ? [{ y: tomy.y, d: () => dibujarTomy(t) }] : []),
+    ...(estado === "final" ? [{ y: SANTA.y, d: () => dibujarSanta(SANTA.x, SANTA.y, t) }] : []),
+    ...(estado === "jugando" && juego.ronda !== 3 ? juego.bolas.map(b => ({ y: b.y, d: () => dibujarBola(b) })) : []),
+  ].sort((a, b) => a.y - b.y);
+  cosas.forEach(c => c.d());
+  dibujarAmbiente(t);
+  if (estado === "final") {
+    // Santa y Tomy se dibujan de nuevo sobre la oscuridad, bien iluminados
+    dibujarSanta(SANTA.x, SANTA.y, t);
+    dibujarTomy(t);
+    dibujarTrineoVolador(t);
+    dibujarMedalla(tomy.x, tomy.y - 270, t);
+  }
+  if (estado === "jugando") { dibujarMarcasHielo(t); dibujarEscaner(t); }
+  dibujarGuiaTaller(t);
+  dibujarBurbujaEntrega(t);
+  dibujarFuegos();
+  dibujarNieve(dt, t);
+  dibujarMarcador(t);
+  dibujarVidas(t);
+  dibujarReintento(t);
+  dibujarPalanca();
+  dibujarBotonAccion(t);
+  dibujarIndicadorJoystick();
+  if (estado === "inicio") dibujarInicio(t);
+  ctx.restore();
+  requestAnimationFrame(bucle);
+}
+// ---------- Modo ícono (index.html?icono): dibuja el ícono de la app para la tablet ----------
+const MODO_ICONO = /icono/.test(location.search);
+function bucleIcono(ahora) {
+  const t = 2.2;   // instante fijo para que el ícono salga siempre igual
+  const L = Math.min(canvas.width, canvas.height);
+  ctx.setTransform(L / 512, 0, 0, L / 512, 0, 0);
+  const g = ctx.createLinearGradient(0, 0, 0, 512);
+  g.addColorStop(0, "#1a237e"); g.addColorStop(1, "#3949ab");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 512, 512);
+  // Luz detrás de Tomy y nieve
+  const luzIcono = ctx.createRadialGradient(256, 290, 20, 256, 290, 260);
+  luzIcono.addColorStop(0, "rgba(255,236,179,0.55)"); luzIcono.addColorStop(1, "rgba(255,236,179,0)");
+  ctx.fillStyle = luzIcono; ctx.fillRect(0, 0, 512, 512);
+  ctx.fillStyle = "#ffffff";
+  [[60,70,5],[150,40,4],[420,60,6],[470,150,4],[40,200,4],[380,30,3],[300,90,4],[90,300,3],[460,320,5]].forEach(([x, y, r]) => { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); });
+  ctx.fillStyle = "#e3f2fd"; ctx.beginPath(); ctx.ellipse(256, 520, 330, 95, 0, 0, Math.PI * 2); ctx.fill();
+  // Tomy con gorro, luces y regalo rojo con estrella
+  estado = "icono";
+  juego.estrellas = 5; juego.llevando = 0;
+  tomy.x = 0; tomy.y = 0; tomy.mira = 1; tomy.potencia = 1; tomy.arranque = 0; tomy.destello = 0; tomy.moviendo = true;
+  ctx.save(); ctx.translate(285, 455); ctx.scale(1.75, 1.75);
+  dibujarTomy(t);
+  ctx.restore();
+}
+if (MODO_ICONO) {
+  // Sin juego: solo el ícono (se fotografía para crear icono-192.png e icono-512.png)
+  const dibujarSoloIcono = a => { bucleIcono(a); requestAnimationFrame(dibujarSoloIcono); };
+  requestAnimationFrame(dibujarSoloIcono);
+} else {
+  requestAnimationFrame(bucle);
+}
+
+// ---------- App para la tablet: manifiesto y funcionamiento sin internet (solo cuando está publicado en la web) ----------
+if (location.protocol.startsWith("http")) {
+  const enlace = document.createElement("link");
+  enlace.rel = "manifest"; enlace.href = "manifest.json";
+  document.head.appendChild(enlace);
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+</script>
+</body>
+</html>
