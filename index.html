@@ -111,9 +111,22 @@ window.addEventListener("keydown", e => {
   teclas[e.key] = true;
   if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key)) e.preventDefault();
   activarSonido();
+  if (e.key === "Delete") { if (estado === "inicio" && !e.repeat) reinicio.desde = performance.now() / 1000; return; }
   if (estado === "inicio") empezar(true);
 });
-window.addEventListener("keyup", e => { teclas[e.key] = false; });
+
+// ---------- Reinicio escondido (solo adultos), en la pantalla de inicio ----------
+// Mantener apretado 4 segundos el ícono de arriba a la izquierda (dedo o mouse) o la tecla Supr.
+const ZONA_REINICIO = { x: 0, y: 0, w: 130, h: 100 };
+const reinicio = { desde: null, id: null, hecho: 0 };
+function reiniciarDeCero() {
+  try { localStorage.removeItem(CLAVE_GUARDADO); } catch (e) {}
+  juego.estrellas = 0; juego.ronda = 1;
+  reinicio.hecho = performance.now() / 1000;
+  notas([[784, 0, 0.15], [523, 0.15, 0.15], [392, 0.3, 0.4]], "triangle", 0.2);
+  decir("Listo. El juego empieza de cero.");
+}
+window.addEventListener("keyup", e => { teclas[e.key] = false; if (e.key === "Delete") reinicio.desde = null; });
 // ---------- Control táctil (tablet): palanca virtual que aparece donde se apoya el dedo ----------
 const RADIO_PALANCA = 70;
 const BOTON_ACCION = { x: 1170, y: 610, r: 62, t: -99 };
@@ -128,8 +141,15 @@ canvas.addEventListener("pointerdown", e => {
   e.preventDefault();
   activarSonido();
   if (e.pointerType === "touch") modoTactil = true;
-  if (estado === "inicio") { empezar(true); return; }
   const p = aLogico(e);
+  if (estado === "inicio") {
+    const z = ZONA_REINICIO;
+    if (p.x >= z.x && p.x <= z.x + z.w && p.y >= z.y && p.y <= z.y + z.h) {
+      reinicio.desde = performance.now() / 1000; reinicio.id = e.pointerId;   // empieza a contar el reinicio
+      return;
+    }
+    empezar(true); return;
+  }
   // ¿Tocó la burbuja del regalo? → entregar (zona de toque mucho más grande que el dibujo)
   const b = posBurbuja();
   if (b && Math.hypot(p.x - b.x, p.y - b.y) < 95) { toqueAccion = true; return; }
@@ -153,7 +173,10 @@ canvas.addEventListener("pointermove", e => {
     palanca.bx += dx * k; palanca.by += dy * k;
   }
 });
-const soltarPalanca = e => { if (e.pointerId === palanca.id) palanca.id = null; };
+const soltarPalanca = e => {
+  if (e.pointerId === palanca.id) palanca.id = null;
+  if (e.pointerId === reinicio.id) { reinicio.desde = null; reinicio.id = null; }
+};
 canvas.addEventListener("pointerup", soltarPalanca);
 canvas.addEventListener("pointercancel", soltarPalanca);
 window.addEventListener("contextmenu", e => e.preventDefault());
@@ -679,6 +702,10 @@ function actualizar(dt, t) {
       saludoInicio = t;
       decir("¡Hola Tomy! Aprieta un botón para jugar.");
     }
+    if (reinicio.desde !== null && performance.now() / 1000 - reinicio.desde > 4) {
+      reinicio.desde = null; reinicio.id = null;
+      reiniciarDeCero();
+    }
     if (ent.pulso) empezar(false);
     return;
   }
@@ -1159,6 +1186,19 @@ function dibujarNieve(dt, t) {
 
 function dibujarIndicadorJoystick() {
   ctx.save();
+  // Reinicio escondido: anillo que se llena mientras se mantiene apretado, y ✓ al terminar
+  const ahora = performance.now() / 1000;
+  if (estado === "inicio" && reinicio.desde !== null) {
+    const k = Math.min(1, (ahora - reinicio.desde) / 4);
+    ctx.strokeStyle = "#ffeb3b"; ctx.lineWidth = 7; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.arc(48, 36, 42, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2); ctx.stroke();
+  }
+  if (ahora - reinicio.hecho < 3) {
+    ctx.fillStyle = "#43a047"; ctx.beginPath(); ctx.arc(48, 36, 42, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 8; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(30, 38); ctx.lineTo(43, 52); ctx.lineTo(68, 22); ctx.stroke();
+    ctx.restore(); return;
+  }
   ctx.globalAlpha = 0.85;
   ctx.fillStyle = joystickConectado ? "#43a047" : "#9e9e9e";
   rectRedondo(16, 14, 64, 44, 12); ctx.fill();
@@ -1601,8 +1641,8 @@ function bucle(ahora) {
   dibujarReintento(t);
   dibujarPalanca();
   dibujarBotonAccion(t);
-  dibujarIndicadorJoystick();
   if (estado === "inicio") dibujarInicio(t);
+  dibujarIndicadorJoystick();
   ctx.restore();
   requestAnimationFrame(bucle);
 }
