@@ -4,6 +4,8 @@
 const enPruebas = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const directoSelva = enPruebas && new URLSearchParams(location.search).get("isla") === "selva";
 const directoGorila = directoSelva && new URLSearchParams(location.search).get("jefe") === "1";
+const directoHielo = enPruebas && new URLSearchParams(location.search).get("isla") === "hielo";
+const directoMorsa = directoHielo && new URLSearchParams(location.search).get("jefe") === "1";
 const conTormenta = enPruebas && new URLSearchParams(location.search).get("tormenta") === "1";
 window.juego = new Phaser.Game({
   type: Phaser.AUTO,
@@ -11,5 +13,6 @@ window.juego = new Phaser.Game({
   width: 1280, height: 720,
   backgroundColor: "#0b2a4a",
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-  scene: directoSelva ? [IslaSelva, IslaPlaya] : [IslaPlaya, IslaSelva],
+  scene: directoHielo ? [IslaHielo, IslaPlaya, IslaSelva]
+    : directoSelva ? [IslaSelva, IslaPlaya, IslaHielo] : [IslaPlaya, IslaSelva, IslaHielo],
 });

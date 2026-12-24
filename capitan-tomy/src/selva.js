@@ -41,6 +41,7 @@ const ISLA_SELVA = {
   iconoJefe: "gorila",
   fruta: "fruta-tormenta",   // premio al vencer al gorila
   premio: "tormenta",
+  siguiente: "IslaHielo",   // al vencer al gorila se viaja al hielo
   fondo: "fondo-selva",
   oleadas: [
     ["mono", "serpiente"],
