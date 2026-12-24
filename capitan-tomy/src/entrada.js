@@ -35,6 +35,7 @@ const Entrada = (() => {
   const zonas = [];
 
   function conectar(canvas) {
+    if (lienzo === canvas) return;     // ya conectado por otra isla
     lienzo = canvas;
     canvas.style.touchAction = "none";
     canvas.addEventListener("pointerdown", e => {

@@ -56,7 +56,7 @@ const INICIO = { x: 640, y: 560 };
 const BOTON_BOMBA = { x: 1170, y: 615, r: 62 };
 
 // Zona de arena por donde se puede andar (el resto son rocas, mar o palmeras del fondo)
-function sePuedePisar(x, y) {
+function pisarPlaya(x, y) {
   if (x < 90 || x > 1190 || y < 360 || y > 690) return false;
   if (x < 420 && y > 610) return false;    // rocas abajo a la izquierda
   if (x > 1010 && y > 600) return false;   // rocas abajo a la derecha (y el botón de bomba)
@@ -65,23 +65,34 @@ function sePuedePisar(x, y) {
   return true;
 }
 
+// Lo propio de cada isla. Las demás islas (ver selva.js) usan esta misma clase con otros datos.
+const ISLA_PLAYA = { fondo: "fondo", oleadas: AJUSTES.oleadas, sePuedePisar: pisarPlaya,
+  siguiente: "IslaSelva" };   // al vencer a su jefe se viaja a esta isla
+let islaActual = ISLA_PLAYA;
+function sePuedePisar(x, y) { return islaActual.sePuedePisar(x, y); }
+
 class IslaPlaya extends Phaser.Scene {
-  constructor() { super("IslaPlaya"); }
+  constructor(clave = "IslaPlaya", isla = ISLA_PLAYA) { super(clave); this.isla = isla; }
+
+  // Carga una imagen solo si otra isla no la cargó antes
+  cargarImagen(clave, ruta) { if (!this.textures.exists(clave)) this.load.image(clave, ruta); }
 
   preload() {
-    this.load.image("fondo", "arte/fondos/isla-playa.jpg");
-    this.load.image("tomy", "arte/propio/tomy.png");
-    this.load.image("cangrejo", "arte/propio/cangrejo.png");
-    this.load.image("pulpo", "arte/propio/pulpo.png");
-    this.load.image("gaviota", "arte/propio/gaviota.png");
-    this.load.image("capitan-cangrejo", "arte/propio/capitan-cangrejo.png");
-    this.load.image("fruta-trueno", "arte/propio/fruta-trueno.png");
-    this.load.image("explosion", "arte/kenney/PNG/Retina/Effects/explosion3.png");
+    this.cargarImagen("fondo", "arte/fondos/isla-playa.jpg");
+    this.cargarImagen("tomy", "arte/propio/tomy.png");
+    this.cargarImagen("cangrejo", "arte/propio/cangrejo.png");
+    this.cargarImagen("pulpo", "arte/propio/pulpo.png");
+    this.cargarImagen("gaviota", "arte/propio/gaviota.png");
+    this.cargarImagen("capitan-cangrejo", "arte/propio/capitan-cangrejo.png");
+    this.cargarImagen("fruta-trueno", "arte/propio/fruta-trueno.png");
+    this.cargarImagen("explosion", "arte/kenney/PNG/Retina/Effects/explosion3.png");
   }
 
   create() {
+    islaActual = this.isla;
     crearTexturas(this);
-    this.add.image(640, 360, "fondo");
+    this.add.image(640, 360, this.isla.fondo);
+    this.cameras.main.fadeIn(900);
 
     // --- Tomy ---
     const escala = AJUSTES.altoTomy / this.textures.get("tomy").getSourceImage().height;
@@ -98,7 +109,7 @@ class IslaPlaya extends Phaser.Scene {
     // Puntos y nivel del rayo: se guardan en el juego (no en la isla), para que no se pierdan al cambiar de isla
     this.puntos = this.registry.get("puntos") || 0;
     this.nivel = this.calcularNivel();
-    // Óvalo en la arena que muestra hasta dónde llegan los rayos
+    // Arco gris en el suelo que muestra hacia dónde y hasta dónde llegan los rayos
     this.anillo = this.add.graphics().setDepth(3);
 
     // Escudo de energía (se ve mientras está protegido)
@@ -132,6 +143,7 @@ class IslaPlaya extends Phaser.Scene {
 
     Entrada.conectar(this.game.canvas);
     // Botón de bomba en la tablet (toque grande, más que el dibujo)
+    Entrada.zonas.length = 0;
     Entrada.zonas.push({ x: BOTON_BOMBA.x, y: BOTON_BOMBA.y, r: BOTON_BOMBA.r + 35 });
   }
 
@@ -144,8 +156,8 @@ class IslaPlaya extends Phaser.Scene {
     // Contador de cangrejos (arriba al centro): un ícono por cangrejo; se apaga al derrotarlo
     this.iconosEnemigos = [];
     // Puntos de oleadas (debajo del contador): se llenan al superar cada oleada
-    this.puntosOleada = AJUSTES.oleadas.map((_, i) =>
-      this.add.circle(640 + (i - (AJUSTES.oleadas.length - 1) / 2) * 30, 100, 9, 0xffffff, 0.35)
+    this.puntosOleada = this.isla.oleadas.map((_, i) =>
+      this.add.circle(640 + (i - (this.isla.oleadas.length - 1) / 2) * 30, 100, 9, 0xffffff, 0.35)
         .setStrokeStyle(3, 0x1a1a2e, 0.8).setDepth(5000));
     // Barra de poder del rayo (debajo de los corazones): un tramo por cada nivel que se puede subir
     this.barraPoder = this.add.graphics().setDepth(5000);
@@ -187,14 +199,14 @@ class IslaPlaya extends Phaser.Scene {
   // Cada enemigo tiene una posición en el suelo (sx, sy), que es la que cuenta para chocar con Tomy.
   // La gaviota se dibuja más arriba (va volando) y en el suelo solo queda su sombra.
   crearEnemigo(tipo, x, y, dir, demora) {
-    const T = TIPOS[tipo], vuela = T.mov === "circulo";
+    const T = TIPOS[tipo], vuela = !!T.altura;
     const c = this.add.image(x, vuela ? -120 : 345, tipo).setOrigin(0.5, 1).setAlpha(0);
     c.setScale(T.alto / c.height); c.escalaBase = c.scale;
     c.tipo = T; c.altura = T.altura || 0; c.dir = dir; c.vida = T.vida;
     c.x0 = x; c.objetivoY = y; c.sx = x; c.sy = y;
     if (T.mov === "lado") { c.desde = x - 140; c.hasta = x + 140; }
     if (T.mov === "vertical") { c.desde = Math.max(395, y - 110); c.hasta = Math.min(650, y + 110); }
-    if (vuela) { c.cx = x; c.cy = y; c.ang = -Math.PI / 2; c.sy = y - T.radio * 0.55; }
+    if (T.mov === "circulo") { c.cx = x; c.cy = y; c.ang = -Math.PI / 2; c.sy = y - T.radio * 0.55; }
     c.llegando = true;           // mientras llega no hace daño ni recibe rayos
     c.sombra = this.add.ellipse(c.sx, vuela ? c.sy : 345, vuela ? 60 : 85, vuela ? 12 : 16, 0x3c280a, vuela ? 0.18 : 0.25).setAlpha(0);
     if (vuela) {
@@ -218,8 +230,8 @@ class IslaPlaya extends Phaser.Scene {
     this.iconosEnemigos.forEach(ic => ic.destroy());
     this.enemigos = []; this.iconosEnemigos = [];
     // Por seguridad: si ya no quedan oleadas, toca el jefe
-    if (this.oleada >= AJUSTES.oleadas.length) return this.empezarJefe();
-    const lista = AJUSTES.oleadas[this.oleada], n = lista.length;
+    if (this.oleada >= this.isla.oleadas.length) return this.empezarJefe();
+    const lista = this.isla.oleadas[this.oleada], n = lista.length;
     // Caminos repartidos por la playa, lejos de Tomy
     const filas = [430, 500, 570, 640];
     for (let i = 0; i < n; i++) {
@@ -247,7 +259,7 @@ class IslaPlaya extends Phaser.Scene {
     Sonido.oleada();
     // Celebración: estrellas que saltan desde el contador
     this.estrellas.explode(30, 640, 60);
-    const fin = this.oleada >= AJUSTES.oleadas.length;
+    const fin = this.oleada >= this.isla.oleadas.length;
     this.time.delayedCall(fin ? 2500 : 2200, () => {
       this.esperandoOleada = false;
       if (fin) this.empezarJefe();   // después de la última oleada llega el Capitán Cangrejo
@@ -348,10 +360,10 @@ class IslaPlaya extends Phaser.Scene {
   }
 
   // Los enemigos dentro del alcance del rayo, del más cercano al más lejano
-  enemigosEnAlcance(soloAdelante) {
+  enemigosEnAlcance() {
     const alcance = NIVELES[this.nivel].alcance;
     return this.enemigos
-      .filter(e => e.vida > 0 && !e.llegando && !(soloAdelante && (e.x - this.tomy.x) * this.mira < 0))
+      .filter(e => e.vida > 0 && !e.llegando && (e.x - this.tomy.x) * this.mira >= -30)   // 30: los que están justo arriba o abajo también cuentan
       .map(e => ({ e, d: this.distanciaSuelo(e) }))
       .filter(o => o.d <= alcance)
       .sort((a, b) => a.d - b.d)
@@ -396,19 +408,27 @@ class IslaPlaya extends Phaser.Scene {
     const g = this.anillo;
     g.clear();
     if (this.reintento) return;
-    const nv = NIVELES[this.nivel], color = COLORES_RAYO[nv.color][2];
-    // Al subir de nivel, el óvalo crece desde el tamaño anterior
+    const nv = NIVELES[this.nivel];
+    // Al subir de nivel, el arco crece desde el tamaño anterior
     let R = nv.alcance;
     if (this.crecerAnillo) {
       const k = Math.min(1, (t - this.crecerAnillo) / 0.8);
       R = this.anilloDesde + (nv.alcance - this.anilloDesde) * Phaser.Math.Easing.Back.Out(k);
       if (k >= 1) this.crecerAnillo = 0;
     }
-    const x = this.tomy.x, y = this.tomy.y, w = R * 2, h = R * 2 * APLASTE;
-    // Relleno suave, borde oscuro (para que se note sobre la arena) y línea de color que late
-    g.fillStyle(color, 0.1).fillEllipse(x, y, w, h);
-    g.lineStyle(9, 0x3c280a, 0.3).strokeEllipse(x, y, w, h);
-    g.lineStyle(4, color, 0.75 + Math.sin(t * 3) * 0.2).strokeEllipse(x, y, w, h);
+    // El arco apunta hacia donde mira la silla, y gira suave cuando ella se da vuelta
+    if (this.miraArco === undefined) this.miraArco = this.mira;
+    this.miraArco += (this.mira - this.miraArco) * 0.2;
+    const x = this.tomy.x, y = this.tomy.y;
+    // Media elipse hacia adelante; "ancho" (0 a 1) la hace más angosta sin mover sus puntas
+    const curva = (ancho) => Array.from({ length: 33 }, (_, i) => {
+      const a = -Math.PI / 2 + Math.PI * i / 32;
+      return { x: x + Math.cos(a) * R * this.miraArco * ancho, y: y + Math.sin(a) * R * APLASTE };
+    });
+    // Gris transparente en capas: casi no se ve junto a Tomy y se marca hacia el borde
+    const arco = curva(1);
+    for (let i = 1; i <= 8; i++) g.fillStyle(0x808080, 0.045).fillPoints(arco.concat(curva(i / 9).reverse()), true);
+    g.lineStyle(5, 0x707070, 0.5).strokePoints(arco, false);
   }
 
   dibujarPoder(t) {
@@ -448,6 +468,9 @@ class IslaPlaya extends Phaser.Scene {
         c.setFlipX(this.tomy.x > c.sx);
         angulo = Math.sin(t * 4 + fase) * 6;
         bamboleo = Math.abs(Math.sin(t * 5 + fase)) * -6;
+      } else if (T.mov !== "circulo") {
+        // Movimientos propios de otra isla (p. ej. el mono que lanza cocos)
+        ({ angulo, bamboleo } = this.moverEspecial(c, dt, t));
       } else {
         // Vuela en un círculo grande; la sombra en el suelo muestra por dónde pasa
         c.ang += c.dir * T.velocidad * dt;
@@ -467,7 +490,7 @@ class IslaPlaya extends Phaser.Scene {
     if (t < this.protegidoHasta) return;
     const tx = this.tomy.x, ty = this.tomy.y - 60;
     for (const c of this.enemigos) {
-      if (c.vida <= 0 || c.llegando) continue;
+      if (c.vida <= 0 || c.llegando || c.tipo?.golpePropio) continue;   // el loro revisa sus golpes en selva.js
       const grande = c.esJefe;   // el jefe es más grande
       const dx = (c.sx - tx) / (grande ? 150 : 95), dy = (c.sy - (grande ? 45 : 25) - ty) / (grande ? 80 : 65);
       if (dx * dx + dy * dy < 1) { this.recibirGolpe(c, t); return; }
@@ -509,9 +532,9 @@ class IslaPlaya extends Phaser.Scene {
   // ---------- Disparo automático ----------
   disparar(t) {
     if (t < this.proximoDisparo) return;
-    // Andando dispara solo hacia adelante; quieto, se gira y dispara a cualquiera.
-    // Solo dispara a los que están dentro del óvalo de alcance: hay que acercarse.
-    const blancos = this.enemigosEnAlcance(this.moviendo);
+    // Dispara solo hacia adelante, a los que están dentro del arco gris: hay que acercarse.
+    // Quieto, la silla se gira sola hacia el enemigo más cercano (ver moverTomy).
+    const blancos = this.enemigosEnAlcance();
     if (!blancos.length) return;
     this.proximoDisparo = t + AJUSTES.cadenciaDisparo;
     const nv = NIVELES[this.nivel];

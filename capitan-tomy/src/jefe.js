@@ -29,7 +29,7 @@ Object.assign(IslaPlaya.prototype, {
     // Barra de vida del jefe (arriba al centro, en vez del contador de enemigos)
     if (!this.barraJefe) {
       this.barraJefe = this.add.graphics().setDepth(5000);
-      this.iconoJefe = this.add.image(372, 50, "capitan-cangrejo").setDepth(5001);
+      this.iconoJefe = this.add.image(372, 50, this.isla.iconoJefe || "capitan-cangrejo").setDepth(5001);
       this.iconoJefe.setScale(64 / this.iconoJefe.height);
     }
     this.barraJefe.setVisible(true); this.iconoJefe.setVisible(true);
@@ -204,7 +204,7 @@ Object.assign(IslaPlaya.prototype, {
 
   aparecerFruta(x, y) {
     const brillo = this.add.image(x, y, "brillo").setTint(0x4fc3f7).setBlendMode("ADD").setScale(4).setDepth(3999);
-    const fruta = this.add.image(x, y, "fruta-trueno").setDepth(4000).setScale(0);
+    const fruta = this.add.image(x, y, this.isla.fruta || "fruta-trueno").setDepth(4000).setScale(0);
     const tam = 170 / fruta.height;   // la fruta se ve de unos 170 píxeles de alto
     Sonido.fruta();
     this.tweens.add({ targets: fruta, scale: tam, duration: 600, ease: "Back.Out" });
@@ -218,10 +218,16 @@ Object.assign(IslaPlaya.prototype, {
       this.tweens.add({ targets: brillo, x: this.tomy.x, y: this.tomy.y - 120, scale: 2, duration: 700,
         ease: "Cubic.In", onComplete: () => {
           fruta.destroy(); brillo.destroy();
+          if (this.isla.premio) this.registry.set(this.isla.premio, true);   // el poder que da esta isla
           this.estrellas.explode(40, this.tomy.x, this.tomy.y - 120);
           this.chispas.explode(40, this.tomy.x, this.tomy.y - 120);
           this.victoria();
-          // Provisorio: hasta que existan las otras islas, la Isla Playa vuelve a empezar
+          // Si hay otra isla después, se viaja a ella (los puntos y poderes van en registry)
+          if (this.isla.siguiente) {
+            this.time.delayedCall(5000, () => this.viajarA(this.isla.siguiente));
+            return;
+          }
+          // Provisorio: hasta que existan las otras islas, la última isla vuelve a empezar
           this.time.delayedCall(8000, () => {
             this.jefe.sombra.destroy(); this.jefe.brilloAviso.destroy(); this.jefe.destroy();
             this.jefe = null; this.enemigos = [];
@@ -230,5 +236,11 @@ Object.assign(IslaPlaya.prototype, {
           });
         } });
     });
+  },
+
+  // La pantalla se oscurece suave y aparece la isla siguiente
+  viajarA(clave) {
+    this.cameras.main.fadeOut(900);
+    this.cameras.main.once("camerafadeoutcomplete", () => this.scene.start(clave));
   },
 });
