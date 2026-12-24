@@ -3,11 +3,11 @@
 // OJO: el Juego 1 vive en la misma página (github.io/juegos), así que los nombres empiezan
 // con "capitan-tomy-" y solo se borran las copias viejas de este juego, nunca las del Juego 1.
 const PREFIJO = "capitan-tomy-";
-const CACHE = PREFIJO + "v3";
+const CACHE = PREFIJO + "v4";
 const ARCHIVOS = [
   "./", "./index.html", "./manifest.json", "./icono-192.png", "./icono-512.png",
   "./lib/phaser.min.js",
-  "./src/entrada.js", "./src/sonido.js", "./src/juego.js", "./src/jefe.js", "./src/selva.js", "./src/gorila.js", "./src/tormenta.js", "./src/hielo.js", "./src/morsa.js", "./src/arranque.js",
+  "./src/entrada.js", "./src/sonido.js", "./src/juego.js", "./src/jefe.js", "./src/selva.js", "./src/gorila.js", "./src/tormenta.js", "./src/hielo.js", "./src/morsa.js", "./src/guardado.js", "./src/arranque.js",
   "./arte/fondos/isla-playa.jpg", "./arte/fondos/isla-selva.jpg", "./arte/fondos/isla-hielo.jpg",
   "./arte/propio/tomy.png", "./arte/propio/cangrejo.png", "./arte/propio/pulpo.png",
   "./arte/propio/gaviota.png", "./arte/propio/capitan-cangrejo.png", "./arte/propio/fruta-trueno.png",

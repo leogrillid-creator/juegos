@@ -7,12 +7,24 @@ const directoGorila = directoSelva && new URLSearchParams(location.search).get("
 const directoHielo = enPruebas && new URLSearchParams(location.search).get("isla") === "hielo";
 const directoMorsa = directoHielo && new URLSearchParams(location.search).get("jefe") === "1";
 const conTormenta = enPruebas && new URLSearchParams(location.search).get("tormenta") === "1";
+// Si hay avance guardado, se parte en la isla donde iba
+const avance = Guardado.leer();
+let islas = directoHielo ? [IslaHielo, IslaPlaya, IslaSelva]
+  : directoSelva ? [IslaSelva, IslaPlaya, IslaHielo] : [IslaPlaya, IslaSelva, IslaHielo];
+if (avance) {
+  const actual = { IslaPlaya, IslaSelva, IslaHielo }[avance.isla];
+  islas = [actual, ...islas.filter(i => i !== actual)];
+}
 window.juego = new Phaser.Game({
   type: Phaser.AUTO,
   parent: "juego",
   width: 1280, height: 720,
   backgroundColor: "#0b2a4a",
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-  scene: directoHielo ? [IslaHielo, IslaPlaya, IslaSelva]
-    : directoSelva ? [IslaSelva, IslaPlaya, IslaHielo] : [IslaPlaya, IslaSelva, IslaHielo],
+  scene: islas,
 });
+if (avance) {
+  juego.registry.set("puntos", avance.puntos || 0);
+  juego.registry.set("tormenta", !!avance.tormenta);
+  juego.registry.set("oleadaGuardada", avance.oleada || 0);
+}
