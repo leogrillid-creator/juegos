@@ -3,7 +3,7 @@
 // OJO: el Juego 1 vive en la misma página (github.io/juegos), así que los nombres empiezan
 // con "capitan-tomy-" y solo se borran las copias viejas de este juego, nunca las del Juego 1.
 const PREFIJO = "capitan-tomy-";
-const CACHE = PREFIJO + "v6";
+const CACHE = PREFIJO + "v7";
 const ARCHIVOS = [
   "./", "./index.html", "./manifest.json", "./icono-192.png", "./icono-512.png",
   "./lib/phaser.min.js",
@@ -20,7 +20,7 @@ const ARCHIVOS = [
 ];
 
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARCHIVOS.map(a => new Request(a, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", e => {
@@ -36,7 +36,7 @@ self.addEventListener("fetch", e => {
   e.respondWith(
     caches.open(CACHE).then(cache =>
       cache.match(e.request, { ignoreSearch: true }).then(guardado => {
-        const red = fetch(e.request)
+        const red = fetch(e.request, { cache: "no-cache" })
           .then(resp => { if (resp.ok) cache.put(e.request, resp.clone()); return resp; })
           .catch(() => guardado);
         return guardado || red;

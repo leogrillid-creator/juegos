@@ -34,7 +34,14 @@
 <script>
   // Modo sin internet (solo en GitHub; en el PC de pruebas no, para ver siempre la versión nueva)
   if ("serviceWorker" in navigator && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
+    // Si llega una versión nueva mientras se juega, se recarga una sola vez para usarla
+    // (la primera instalación no recarga; el avance ya está guardado)
+    let habiaVersion = !!navigator.serviceWorker.controller, recargado = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (habiaVersion && !recargado) { recargado = true; location.reload(); }
+      habiaVersion = true;
+    });
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch(() => {});
   }
 </script>
 </body>
