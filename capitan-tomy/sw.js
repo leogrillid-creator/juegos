@@ -3,7 +3,7 @@
 // OJO: el Juego 1 vive en la misma página (github.io/juegos), así que los nombres empiezan
 // con "capitan-tomy-" y solo se borran las copias viejas de este juego, nunca las del Juego 1.
 const PREFIJO = "capitan-tomy-";
-const CACHE = PREFIJO + "v5";
+const CACHE = PREFIJO + "v6";
 const ARCHIVOS = [
   "./", "./index.html", "./manifest.json", "./icono-192.png", "./icono-512.png",
   "./lib/phaser.min.js",

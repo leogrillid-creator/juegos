@@ -142,6 +142,7 @@ class IslaPlaya extends Phaser.Scene {
 
     // --- Cangrejos piratas (imagen generada con IA) ---
     this.enemigos = [];
+    this.barrasVida = this.add.graphics().setDepth(3400);   // vida de los enemigos menores
     this.oleada = 0;
     this.crearMarcador();
     this.time.delayedCall(800, () => this.empezarOleada());
@@ -208,7 +209,7 @@ class IslaPlaya extends Phaser.Scene {
     const T = TIPOS[tipo], vuela = !!T.altura;
     const c = this.add.image(x, vuela ? -120 : 345, tipo).setOrigin(0.5, 1).setAlpha(0);
     c.setScale(T.alto / c.height); c.escalaBase = c.scale;
-    c.tipo = T; c.altura = T.altura || 0; c.dir = dir; c.vida = T.vida;
+    c.tipo = T; c.altura = T.altura || 0; c.dir = dir; c.vida = c.vidaMax = T.vida;
     c.x0 = x; c.objetivoY = y; c.sx = x; c.sy = y;
     if (T.mov === "lado") { c.desde = x - 140; c.hasta = x + 140; }
     if (T.mov === "vertical") { c.desde = Math.max(395, y - 110); c.hasta = Math.min(650, y + 110); }
@@ -304,6 +305,7 @@ class IslaPlaya extends Phaser.Scene {
     this.moverRayos(dt);
     this.dibujarAnillo(t);
     this.actualizarMarcador(t);
+    this.dibujarVidas();
     this.dibujarPalanca();
   }
 
@@ -488,6 +490,22 @@ class IslaPlaya extends Phaser.Scene {
       }
       c.setPosition(c.sx, c.sy - c.altura + bamboleo).setAngle(angulo).setDepth(c.sy + (c.altura ? 400 : 0));
       c.sombra.setPosition(c.sx, c.sy - 3).setDepth(c.sy - 1);
+    }
+  }
+
+  // Barra de vida sobre cada enemigo menor (los jefes tienen la suya arriba):
+  // verde, después amarilla y al final roja
+  dibujarVidas() {
+    const g = this.barrasVida, w = 72, h = 10;
+    g.clear();
+    for (const e of this.enemigos) {
+      if (e.esJefe || e.vida <= 0 || e.llegando) continue;
+      const k = e.vida / e.vidaMax;
+      const color = k > 2 / 3 ? 0x43d65a : k > 1 / 3 ? 0xffd32a : 0xf23b30;
+      const x = e.x - w / 2, y = Math.max(8, e.y - e.displayHeight - h - 6);
+      // Si el enemigo está casi invisible (fantasmita), su barra también
+      g.fillStyle(0x1a1a2e, 0.85 * e.alpha).fillRoundedRect(x - 3, y - 3, w + 6, h + 6, 6);
+      g.fillStyle(color, e.alpha).fillRoundedRect(x, y, Math.max(8, w * k), h, 4);
     }
   }
 
