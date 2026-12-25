@@ -6,13 +6,18 @@ const directoSelva = enPruebas && new URLSearchParams(location.search).get("isla
 const directoGorila = directoSelva && new URLSearchParams(location.search).get("jefe") === "1";
 const directoHielo = enPruebas && new URLSearchParams(location.search).get("isla") === "hielo";
 const directoMorsa = directoHielo && new URLSearchParams(location.search).get("jefe") === "1";
+const directoBarco = enPruebas && new URLSearchParams(location.search).get("isla") === "barco";
+const directoEsqueleto = directoBarco && new URLSearchParams(location.search).get("jefe") === "1";
+const directoVolcan = enPruebas && new URLSearchParams(location.search).get("isla") === "volcan";
+const directoLava = directoVolcan && new URLSearchParams(location.search).get("jefe") === "1";
 const conTormenta = enPruebas && new URLSearchParams(location.search).get("tormenta") === "1";
 // Si hay avance guardado, se parte en la isla donde iba
 const avance = Guardado.leer();
-let islas = directoHielo ? [IslaHielo, IslaPlaya, IslaSelva]
-  : directoSelva ? [IslaSelva, IslaPlaya, IslaHielo] : [IslaPlaya, IslaSelva, IslaHielo];
+let islas = [IslaPlaya, IslaSelva, IslaHielo, IslaBarco, IslaVolcan];
+const primera = directoSelva ? IslaSelva : directoHielo ? IslaHielo : directoBarco ? IslaBarco : directoVolcan ? IslaVolcan : null;
+if (primera) islas = [primera, ...islas.filter(i => i !== primera)];
 if (avance) {
-  const actual = { IslaPlaya, IslaSelva, IslaHielo }[avance.isla];
+  const actual = { IslaPlaya, IslaSelva, IslaHielo, IslaBarco, IslaVolcan }[avance.isla];
   islas = [actual, ...islas.filter(i => i !== actual)];
 }
 window.juego = new Phaser.Game({

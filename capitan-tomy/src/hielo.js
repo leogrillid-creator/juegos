@@ -7,7 +7,7 @@
 //  La silla NO resbala: sería mucho más difícil de controlar.
 // =====================================================================
 
-TIPOS.pinguino = { alto: 115, vida: 4, velocidad: 430, mov: "desliza", puntos: 15, golpePropio: true };
+TIPOS.pinguino = { alto: 115, vida: 11, velocidad: 430, mov: "desliza", puntos: 15, golpePropio: true };
 const AJUSTES_PINGUINO = {
   espera: 3.5,        // segundos de pie entre deslizamientos (momento para dispararle)
   aviso: 1.8,         // segundos que se ve la línea antes de deslizarse
@@ -16,7 +16,7 @@ const AJUSTES_PINGUINO = {
   mitadFranja: 45,    // zona donde golpea
 };
 
-TIPOS.muneco = { alto: 150, vida: 5, velocidad: 0, mov: "bolas", puntos: 15 };
+TIPOS.muneco = { alto: 150, vida: 14, velocidad: 0, mov: "bolas", puntos: 15 };
 const AJUSTES_BOLA = {
   cadaCuanto: 5,      // segundos entre bolas de un mismo muñeco
   aviso: 1.1,         // segundos que se sacude antes de lanzar
@@ -25,7 +25,7 @@ const AJUSTES_BOLA = {
   minima: 230,        // no lanza si Tomy está más cerca que esto (no alcanzaría a reaccionar)
 };
 
-TIPOS.osito = { alto: 125, vida: 4, velocidad: 34, mov: "camina", puntos: 25 };
+TIPOS.osito = { alto: 125, vida: 11, velocidad: 34, mov: "camina", puntos: 25 };
 const AJUSTES_OSITO = {
   escudo: 3,          // rayos que aguanta el escudo de hielo
   trasGolpe: 3.5,     // descanso después de golpear a Tomy
@@ -34,11 +34,8 @@ const AJUSTES_OSITO = {
 const ISLA_HIELO = {
   fondo: "fondo-hielo",
   iconoJefe: "morsa",   // su jefe está en morsa.js
-  oleadas: [
-    ["pinguino", "muneco"],
-    ["osito", "pinguino", "muneco"],
-    ["osito", "pinguino", "muneco", "muneco"],
-  ],
+  siguiente: "IslaBarco",
+  oleadas: oleadasProgresivas("muneco", "pinguino", "osito"),
   // Claro de nieve (el resto son el mar, cristales, cofre, ancla y barriles)
   sePuedePisar(x, y) {
     if (x < 90 || x > 1190 || y < 345 || y > 690) return false;
@@ -73,7 +70,7 @@ class IslaHielo extends IslaPlaya {
     if (conTormenta) this.registry.set("tormenta", true);
     // Solo en pruebas: saltar las oleadas e ir directo a la morsa
     if (directoMorsa) {
-      this.puntos = 220; this.registry.set("puntos", 220); this.nivel = this.calcularNivel();
+      this.puntos = 360; this.registry.set("puntos", 360); this.nivel = this.calcularNivel();
       this.oleada = this.isla.oleadas.length;
     }
   }

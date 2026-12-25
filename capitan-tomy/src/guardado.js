@@ -8,7 +8,7 @@
 
 const Guardado = (() => {
   const CLAVE = "capitan-tomy-avance";
-  const ISLAS = ["IslaPlaya", "IslaSelva", "IslaHielo"];
+  const ISLAS = ["IslaPlaya", "IslaSelva", "IslaHielo", "IslaBarco", "IslaVolcan"];
   // En las pruebas con ?isla=... no se lee ni se escribe, para no ensuciar el avance
   const apagado = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && new URLSearchParams(location.search).has("isla");
 
@@ -16,14 +16,20 @@ const Guardado = (() => {
     if (apagado) return null;
     try {
       const a = JSON.parse(localStorage.getItem(CLAVE));
-      return a && ISLAS.includes(a.isla) ? a : null;
+      if (!a || !ISLAS.includes(a.isla)) return null;
+      if (a.v !== 2) {   // guardado cuando había 3 oleadas y los niveles eran más cortos
+        a.oleada = [0, 3, 5, 7][a.oleada] || 0;
+        a.puntos = Math.round((a.puntos || 0) * 1.7);
+        a.v = 2;
+      }
+      return a;
     } catch (err) { return null; }     // sin permiso o dato dañado: se juega desde el comienzo
   }
 
   function guardar(escena, isla, oleada) {
     if (apagado) return;
     try {
-      localStorage.setItem(CLAVE, JSON.stringify({ isla, oleada,
+      localStorage.setItem(CLAVE, JSON.stringify({ v: 2, isla, oleada,
         puntos: escena.registry.get("puntos") || 0, tormenta: !!escena.registry.get("tormenta") }));
     } catch (err) {}
   }

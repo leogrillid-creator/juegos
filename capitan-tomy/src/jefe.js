@@ -7,7 +7,7 @@
 
 const AJUSTES_JEFE = {
   alto: 230,              // alto en pantalla
-  vida: 60,               // rayos que aguanta (subió de 40: al llegar al jefe Tomy ya dispara 2 rayos)
+  vida: 90,               // rayos que aguanta (subió de 40: al llegar al jefe Tomy ya dispara 2 rayos)
   danoBomba: 8,           // la Bomba de Trueno le quita esto
   velocidadPaseo: 60,
   velocidadCarga: 480,

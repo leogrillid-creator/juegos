@@ -16,10 +16,10 @@ const AJUSTES_COCO = {
 };
 
 // El mono se pasea poquito y lanza cocos de lejos
-TIPOS.mono = { alto: 130, vida: 4, velocidad: 28, mov: "lanza", puntos: 15 };
+TIPOS.mono = { alto: 130, vida: 9, velocidad: 28, mov: "lanza", puntos: 15 };
 
 // La serpiente se acerca a Tomy muy lento y en zigzag, y se detiene a descansar cada cierto rato
-TIPOS.serpiente = { alto: 118, vida: 7, velocidad: 27, mov: "zigzag", puntos: 20 };
+TIPOS.serpiente = { alto: 118, vida: 14, velocidad: 27, mov: "zigzag", puntos: 20 };
 const AJUSTES_SERPIENTE = {
   avanza: 2.8,         // segundos que avanza
   descansa: 1.8,       // segundos que descansa entre avances
@@ -29,7 +29,7 @@ const AJUSTES_SERPIENTE = {
 
 // El loro espera en una orilla, muestra por dónde va a pasar y cruza volando hasta la otra.
 // Solo golpea mientras cruza; esperando se le puede disparar con calma.
-TIPOS.loro = { alto: 140, vida: 4, velocidad: 380, mov: "cruza", puntos: 15, altura: 110, golpePropio: true };
+TIPOS.loro = { alto: 140, vida: 9, velocidad: 380, mov: "cruza", puntos: 15, altura: 110, golpePropio: true };
 const AJUSTES_LORO = {
   orillas: [170, 1110],  // dónde espera (izquierda y derecha)
   espera: 3.5,           // segundos que descansa en la orilla
@@ -43,11 +43,7 @@ const ISLA_SELVA = {
   premio: "tormenta",
   siguiente: "IslaHielo",   // al vencer al gorila se viaja al hielo
   fondo: "fondo-selva",
-  oleadas: [
-    ["mono", "serpiente"],
-    ["loro", "mono", "serpiente"],
-    ["loro", "serpiente", "mono", "mono"],
-  ],
+  oleadas: oleadasProgresivas("mono", "serpiente", "loro"),
   // Claro de la selva (el resto son plantas, rocas y ruinas del fondo)
   sePuedePisar(x, y) {
     if (x < 90 || x > 1190 || y < 350 || y > 690) return false;
@@ -81,7 +77,7 @@ class IslaSelva extends IslaPlaya {
     if (conTormenta) this.registry.set("tormenta", true);
     // Solo en pruebas: saltar las oleadas e ir directo al gorila, con el rayo que tendría al llegar
     if (directoGorila) {
-      this.puntos = 150; this.registry.set("puntos", 150); this.nivel = this.calcularNivel();
+      this.puntos = 250; this.registry.set("puntos", 250); this.nivel = this.calcularNivel();
       this.oleada = this.isla.oleadas.length;
     }
   }

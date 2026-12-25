@@ -4,6 +4,13 @@
 //  (corazones, escudo, volver a intentar y Bomba de Trueno)
 // =====================================================================
 
+// ---------- Oleadas de todas las islas ----------
+// Primero cada enemigo solo (para aprender cómo ataca), después de a dos tipos
+// y al final dos rondas con los tres. Luego llega el jefe.
+function oleadasProgresivas(a, b, c) {
+  return [[a, a], [b, b], [c, c], [a, b], [c, a], [a, b, c], [c, b, a]];
+}
+
 // ---------- Ajustes (se calibran tras probar con Tomy) ----------
 const AJUSTES = {
   velocidad: 170,          // píxeles por segundo (la pantalla mide 1280 de ancho)
@@ -15,18 +22,14 @@ const AJUSTES = {
   recargaBomba: 8,         // segundos que tarda en recargarse la bomba
   radioBomba: 520,         // alcance de la Bomba de Trueno
   // Enemigos de cada oleada en la Isla Playa
-  oleadas: [
-    ["cangrejo", "cangrejo", "cangrejo"],
-    ["cangrejo", "pulpo", "cangrejo", "gaviota"],
-    ["gaviota", "cangrejo", "pulpo", "cangrejo", "gaviota"],
-  ],
+  oleadas: oleadasProgresivas("cangrejo", "pulpo", "gaviota"),
 };
 
 // Tipos de enemigos: todos lentos y predecibles, pero cada uno se mueve distinto
 const TIPOS = {
-  cangrejo: { alto: 95,  vida: 3, velocidad: 55,  mov: "lado",     puntos: 10 },  // camina de lado, ida y vuelta
-  pulpo:    { alto: 120, vida: 5, velocidad: 40,  mov: "vertical", puntos: 20 },  // sube y baja; aguanta más rayos
-  gaviota:  { alto: 95,  vida: 2, velocidad: 0.7, mov: "circulo",  puntos: 15,    // vuela en círculos (radianes por segundo)
+  cangrejo: { alto: 95,  vida: 5, velocidad: 55,  mov: "lado",     puntos: 10 },  // camina de lado, ida y vuelta
+  pulpo:    { alto: 120, vida: 8, velocidad: 40,  mov: "vertical", puntos: 20 },  // sube y baja; aguanta más rayos
+  gaviota:  { alto: 95,  vida: 3, velocidad: 0.7, mov: "circulo",  puntos: 15,    // vuela en círculos (radianes por segundo)
               altura: 110, radio: 170 },
 };
 
@@ -36,10 +39,10 @@ const TIPOS = {
 //   atraviesa: el rayo sigue de largo y daña a todos los que toca en línea
 const NIVELES = [
   { puntos: 0,   alcance: 330, rayos: 1, atraviesa: false, color: "amarillo", escala: 1 },
-  { puntos: 30,  alcance: 420, rayos: 1, atraviesa: false, color: "amarillo", escala: 1.4 },
-  { puntos: 80,  alcance: 450, rayos: 2, atraviesa: false, color: "celeste",  escala: 1.4 },
-  { puntos: 140, alcance: 480, rayos: 2, atraviesa: true,  color: "morado",   escala: 1.55 },
-  { puntos: 200, alcance: 520, rayos: 3, atraviesa: true,  color: "dorado",   escala: 1.7 },
+  { puntos: 50,  alcance: 420, rayos: 1, atraviesa: false, color: "amarillo", escala: 1.4 },
+  { puntos: 130,  alcance: 450, rayos: 2, atraviesa: false, color: "celeste",  escala: 1.4 },
+  { puntos: 230, alcance: 480, rayos: 2, atraviesa: true,  color: "morado",   escala: 1.55 },
+  { puntos: 340, alcance: 520, rayos: 3, atraviesa: true,  color: "dorado",   escala: 1.7 },
 ];
 // Color de cada rayo: [brillo exterior, cuerpo, número para el círculo y la barra]
 const COLORES_RAYO = {
@@ -90,6 +93,9 @@ class IslaPlaya extends Phaser.Scene {
 
   create() {
     islaActual = this.isla;
+    // Al volver a una isla ya visitada, Phaser reutiliza la escena: se borra lo de la vez anterior
+    this.faseJefe = this.jefe = this.barraJefe = this.iconoJefe = this.zonaCarga = null;
+    this.esperandoOleada = false; this.crecerAnillo = 0; this.miraArco = undefined;
     crearTexturas(this);
     this.add.image(640, 360, this.isla.fondo);
     this.cameras.main.fadeIn(900);

@@ -10,7 +10,7 @@
 
 const AJUSTES_GORILA = {
   alto: 265,            // alto en pantalla
-  vida: 80,             // rayos que aguanta (el Capitán Cangrejo aguanta 60)
+  vida: 120,             // rayos que aguanta (el Capitán Cangrejo aguanta 90)
   velocidadPaseo: 60,   // persigue a Tomy, lento (Tomy anda a 170)
   zona: { x0: 420, x1: 940, y0: 470, y1: 580 },  // hasta dónde lo persigue: sin llegar a los bordes, para no encerrarlo
   cerca: 250,           // cuando lo tiene así de cerca, se detiene a atacar

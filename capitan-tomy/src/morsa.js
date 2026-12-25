@@ -10,7 +10,7 @@
 
 const AJUSTES_MORSA = {
   alto: 260,
-  vida: 90,              // rayos que aguanta (el Gorila aguanta 80)
+  vida: 140,              // rayos que aguanta (el Gorila aguanta 120)
   velocidadPaseo: 55,
   tiempoPaseo: 2.5,      // segundos paseando antes de atacar
   tiempoAviso: 1.8,      // segundos golpeando el puño antes de atacar
@@ -179,14 +179,9 @@ Object.assign(IslaHielo.prototype, {
     IslaPlaya.prototype.derrotarJefe.call(this, j);
   },
 
-  // PROVISORIO: todavía no tiene premio propio. Celebra y la isla vuelve a empezar.
+  // Todavía no tiene premio propio: celebra y se viaja al Barco Fantasma
   aparecerFruta() {
     this.victoria();
-    this.time.delayedCall(8000, () => {
-      this.jefe.sombra.destroy(); this.jefe.brilloAviso.destroy(); this.jefe.destroy();
-      this.jefe = null; this.enemigos = [];
-      this.faseJefe = null; this.oleada = 0; this.esperandoOleada = false;
-      this.empezarOleada();
-    });
+    this.time.delayedCall(5000, () => this.viajarA(this.isla.siguiente));
   },
 });
